@@ -10,7 +10,7 @@
             "price": 342.82000732421875
         },
         "BTC-USD": {
-            "price": 53736.578125
+            "price": 53806.98046875
         }
     },
     "allocations": {
@@ -48,7 +48,7 @@
                 "distanza_pct": 0.61,
                 "banda_isteresi_pct": 1.7,
                 "attivo": false,
-                "kelly_f_star": 5.766,
+                "kelly_f_star": 5.765,
                 "vol_12w_ann_pct": 24.56
             },
             "Bonds": {
@@ -58,7 +58,7 @@
                 "distanza_pct": -2.89,
                 "banda_isteresi_pct": 0.55,
                 "attivo": false,
-                "kelly_f_star": -6.212,
+                "kelly_f_star": -6.211,
                 "vol_12w_ann_pct": 7.99
             },
             "Gold": {
@@ -68,18 +68,18 @@
                 "distanza_pct": -13.5,
                 "banda_isteresi_pct": 1.98,
                 "attivo": false,
-                "kelly_f_star": 4.779,
+                "kelly_f_star": 4.778,
                 "vol_12w_ann_pct": 28.5
             },
             "Crypto": {
-                "price": 53736.578125,
-                "ma40w": 71281.86796875,
-                "ma20w": 72796.5259765625,
-                "distanza_pct": -24.61,
-                "banda_isteresi_pct": 2.92,
+                "price": 53806.98046875,
+                "ma40w": 71283.62802734374,
+                "ma20w": 72800.04609375,
+                "distanza_pct": -24.52,
+                "banda_isteresi_pct": 2.91,
                 "attivo": false,
-                "kelly_f_star": 1.008,
-                "vol_12w_ann_pct": 42.14
+                "kelly_f_star": 1.01,
+                "vol_12w_ann_pct": 42.04
             },
             "_vol_target": {
                 "vol_portafoglio_stimata_pct": 0.0,
@@ -88,6 +88,6 @@
         },
         "kelly_migrated": true
     },
-    "timestamp": "03 Dec 2026, 21:51 (UTC)",
-    "eur_usd": 1.082
+    "timestamp": "03 Dec 2026, 22:21 (UTC)",
+    "eur_usd": 1.0821
 }
