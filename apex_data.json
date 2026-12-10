@@ -1,16 +1,16 @@
 {
     "macro": {
         "SPY": {
-            "price": 724.3599853515625
+            "price": 724.75
         },
         "IEF": {
-            "price": 90.87000274658203
+            "price": 91.26000213623047
         },
         "GLD": {
-            "price": 344.6099853515625
+            "price": 352.7099914550781
         },
         "BTC-USD": {
-            "price": 48181.73046875
+            "price": 47811.51953125
         }
     },
     "allocations": {
@@ -42,44 +42,44 @@
         "pending_decision": null,
         "signal_debug": {
             "Equities": {
-                "price": 724.3599853515625,
-                "ma40w": 735.6864990234375,
-                "ma20w": 754.3299957275391,
-                "distanza_pct": -1.54,
+                "price": 724.75,
+                "ma40w": 735.6962493896484,
+                "ma20w": 754.349496459961,
+                "distanza_pct": -1.49,
                 "banda_isteresi_pct": 1.68,
                 "attivo": false,
-                "kelly_f_star": 5.967,
+                "kelly_f_star": 5.948,
                 "vol_12w_ann_pct": 24.26
             },
             "Bonds": {
-                "price": 90.87000274658203,
-                "ma40w": 92.95424995422363,
-                "ma20w": 91.37650070190429,
-                "distanza_pct": -2.24,
+                "price": 91.26000213623047,
+                "ma40w": 92.96399993896485,
+                "ma20w": 91.39600067138672,
+                "distanza_pct": -1.83,
                 "banda_isteresi_pct": 0.53,
                 "attivo": false,
-                "kelly_f_star": -6.668,
-                "vol_12w_ann_pct": 7.62
+                "kelly_f_star": -6.526,
+                "vol_12w_ann_pct": 7.67
             },
             "Gold": {
-                "price": 344.6099853515625,
-                "ma40w": 393.21350021362304,
-                "ma20w": 377.48699951171875,
-                "distanza_pct": -12.36,
-                "banda_isteresi_pct": 2.02,
+                "price": 352.7099914550781,
+                "ma40w": 393.41600036621094,
+                "ma20w": 377.89199981689455,
+                "distanza_pct": -10.35,
+                "banda_isteresi_pct": 2.06,
                 "attivo": false,
-                "kelly_f_star": 4.901,
-                "vol_12w_ann_pct": 29.13
+                "kelly_f_star": 5.072,
+                "vol_12w_ann_pct": 29.72
             },
             "Crypto": {
-                "price": 48181.73046875,
-                "ma40w": 70573.54169921875,
-                "ma20w": 71581.7732421875,
-                "distanza_pct": -31.73,
-                "banda_isteresi_pct": 4.24,
+                "price": 47811.51953125,
+                "ma40w": 70564.28642578125,
+                "ma20w": 71563.2626953125,
+                "distanza_pct": -32.24,
+                "banda_isteresi_pct": 4.19,
                 "attivo": false,
-                "kelly_f_star": 0.924,
-                "vol_12w_ann_pct": 61.09
+                "kelly_f_star": 0.905,
+                "vol_12w_ann_pct": 60.48
             },
             "_vol_target": {
                 "vol_portafoglio_stimata_pct": 0.0,
@@ -88,6 +88,6 @@
         },
         "kelly_migrated": true
     },
-    "timestamp": "09 Dec 2026, 08:01 (UTC)",
-    "eur_usd": 1.0866
+    "timestamp": "10 Dec 2026, 10:52 (UTC)",
+    "eur_usd": 1.0875
 }
