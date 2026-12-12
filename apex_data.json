@@ -10,7 +10,7 @@
             "price": 340.7900085449219
         },
         "BTC-USD": {
-            "price": 47646.0703125
+            "price": 47692.87890625
         }
     },
     "allocations": {
@@ -72,14 +72,14 @@
                 "vol_12w_ann_pct": 29.12
             },
             "Crypto": {
-                "price": 47646.0703125,
-                "ma40w": 69959.2046875,
-                "ma20w": 70760.8251953125,
-                "distanza_pct": -31.89,
-                "banda_isteresi_pct": 4.01,
+                "price": 47692.87890625,
+                "ma40w": 69960.37490234376,
+                "ma20w": 70763.165625,
+                "distanza_pct": -31.83,
+                "banda_isteresi_pct": 4.02,
                 "attivo": false,
                 "kelly_f_star": 0.934,
-                "vol_12w_ann_pct": 57.87
+                "vol_12w_ann_pct": 57.92
             },
             "_vol_target": {
                 "vol_portafoglio_stimata_pct": 0.0,
@@ -88,6 +88,6 @@
         },
         "kelly_migrated": true
     },
-    "timestamp": "12 Dec 2026, 11:59 (UTC)",
+    "timestamp": "12 Dec 2026, 12:30 (UTC)",
     "eur_usd": 1.0762
 }
