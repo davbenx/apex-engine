@@ -89,7 +89,7 @@ class TestApexConvexEcosystem(unittest.TestCase):
         report = convex_engine.evaluate_convex_stack(holdings, prices)
 
         btc_alert = next((a for a in report.trim_alerts if a["asset"] == "WBTC"), None)
-        self.assertIsNotNone(btc_alert, "WBTC sopra il 13.13% deve attivare l'alert di trim")
+        self.assertIsNotNone(btc_alert, "WBTC sopra 1,75 volte il target deve attivare l'alert di trim")
         self.assertIn("COMPENSABILE con minusvalenze", btc_alert["tax_note"])
 
     def test_trim_never_fires_for_reddito_capitale(self):
@@ -156,12 +156,7 @@ class TestApexConvexEcosystem(unittest.TestCase):
         self.assertAlmostEqual(val_eur * eur_usd_rate, nav_usd, places=2)
 
     def test_spy_benchmark_alignment_convex_and_apex(self):
-        """Verifica che la serie storica statica di SPY (estesa con proxy VFINX
-        dal 1986-09, raccordata con SPY reale dal 1993 -- vedi
-        apex_dashboard_stat_regeneration.py) copra interamente sia Convex
-        (465 mesi, esteso a 1987-12 -- vedi
-        convex_extended_history_reconstruction.py) sia Apex (471 mesi, esteso
-        a 1987-06)."""
+        """L'S&P 500 in euro deve coprire tutti i mesi di Convex (dal 1990-07) e di Apex (dal 1987-07)."""
         import pandas as pd
         spy = portfolio_manager.load_monthly_benchmark_spy()
         self.assertGreaterEqual(len(spy), 400, "Lo storico SPY deve contenere oltre 400 mesi dal 1986-09 (proxy VFINX)")
@@ -178,7 +173,7 @@ class TestApexConvexEcosystem(unittest.TestCase):
         if os.path.exists(apex_path):
             apex = pd.read_csv(apex_path, index_col=0, parse_dates=True)
             common_apex = apex.index.intersection(spy.index)
-            self.assertEqual(len(common_apex), len(apex), "Tutti i 471 mesi di Apex devono avere il corrispondente mese in SPY")
+            self.assertEqual(len(common_apex), len(apex), "Tutti i 470 mesi di Apex devono avere il corrispondente mese in SPY")
 
     def test_default_convex_holdings_100k(self):
         """Verifica che le quote di default di Convex Stack producano un capitale di 100.000 € esatto."""
@@ -329,7 +324,7 @@ class TestApexConvexEcosystem(unittest.TestCase):
         self.assertFalse(df_cx.empty, "Lo storico contiguo di Convex non deve essere vuoto")
         for col in ["return", "value", "roll_max", "drawdown"]:
             self.assertIn(col, df_cx.columns)
-        self.assertGreaterEqual(len(df_cx), 460)
+        self.assertGreaterEqual(len(df_cx), 430)
 
         df_comb = portfolio_manager.load_combined_monthly_history()
         self.assertFalse(df_comb.empty, "Lo storico contiguo Combinato non deve essere vuoto")

@@ -240,9 +240,9 @@ def test_convex_instruments_and_live_prices_schema(
     tot_weight = sum(meta["target_weight"] for meta in convex_metadata.values())
     assert abs(tot_weight - 1.0) < 1e-6, f"La somma dei target weight deve fare 1.0, ottenuta {tot_weight}"
 
-    # Soglia di trim per asset volatili fiscalmente efficienti (+75% sopra il target del 7.5%)
-    assert convex_metadata["PPFB"]["trim_threshold"] == 0.13125, "Soglia trim PPFB deve essere 13.125%"
-    assert convex_metadata["WBTC"]["trim_threshold"] == 0.13125, "Soglia trim WBTC deve essere 13.125%"
+    # Soglia di trim: 1,75 volte il target, solo per oro e Bitcoin (redditi diversi)
+    for tkr in ("PPFB", "WBTC"):
+        assert abs(convex_metadata[tkr]["trim_threshold"] - 1.75 * convex_metadata[tkr]["target_weight"]) < 1e-9
 
     # target_weight e' duplicato in due fonti indipendenti: quella descrittiva (convex_metadata,
     # qui) e quella operativa (convex_engine.CONVEX_INSTRUMENTS, usata dalla vera logica di
@@ -265,20 +265,12 @@ def test_convex_instruments_and_live_prices_schema(
                 assert float(prices[sym]) > 0, f"Prezzo non positivo per {sym} in live_prices_cache"
 
 
-def test_contiguous_history_loaders_reach_live_date():
-    """Verifica che i loader storici unificati raggiungano esattamente la data di operatività reale odierna (2026-09-14)."""
+def test_contiguous_history_loaders_are_recent_and_clean():
+    """Le serie storiche arrivano ad almeno agosto 2026 e non hanno buchi."""
     import portfolio_manager
 
-    # 1. Storico contiguo Apex
-    df_apex = portfolio_manager.load_apex_contiguous_history()
-    assert not df_apex.empty, "La serie contigua Apex non deve essere vuota"
-    assert "value" in df_apex.columns, "Colonna value (NAV) mancante in Apex"
-    assert df_apex.index[-1].strftime("%Y-%m-%d") >= "2026-09-11", f"Apex storico termina prima di settembre 2026: {df_apex.index[-1]}"
-    assert df_apex["value"].isna().sum() == 0, "Valori NaN rilevati nella curva NAV Apex"
-
-    # 2. Storico contiguo Convex
-    df_convex = portfolio_manager.load_convex_contiguous_history()
-    assert not df_convex.empty, "La serie contigua Convex non deve essere vuota"
-    assert "value" in df_convex.columns, "Colonna value (NAV) mancante in Convex"
-    assert df_convex.index[-1].strftime("%Y-%m-%d") >= "2026-09-14", f"Convex storico non raccordato a oggi: {df_convex.index[-1]}"
-    assert df_convex["value"].isna().sum() == 0, "Valori NaN rilevati nella curva NAV Convex"
+    for load in (portfolio_manager.load_apex_contiguous_history, portfolio_manager.load_convex_contiguous_history):
+        df = load()
+        assert df.index[-1] >= pd.Timestamp("2026-08-31"), f"{load.__name__} termina il {df.index[-1].date()}"
+        assert df["value"].notna().all(), f"{load.__name__}: valori mancanti"
+        assert df.index.is_monotonic_increasing and df.index.is_unique

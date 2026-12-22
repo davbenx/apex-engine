@@ -511,7 +511,7 @@ def test_apex_historical_trades_ui_filter_uses_substring_not_exact_era_match(ful
 
 
 def test_audit_convex_trim_threshold_alignment():
-    """Verifica che le soglie di trim per WBTC e PPFB (0.13125 = target 7.5% x1.75, +75%)
+    """Verifica che le soglie di trim per WBTC e PPFB (1,75 volte il target)
     siano allineate tra le DUE fonti reali che le duplicano indipendentemente: il valore
     operativo (convex_engine.CONVEX_INSTRUMENTS[...]["tolerance_max"], usato dalla vera
     logica di trim in evaluate_convex_stack) e quello puramente descrittivo mostrato in
@@ -526,7 +526,8 @@ def test_audit_convex_trim_threshold_alignment():
     for tkr in ("WBTC", "PPFB"):
         operational = convex_engine.CONVEX_INSTRUMENTS[tkr]["tolerance_max"]
         displayed = portfolio_manager.CONVEX_INSTRUMENTS_METADATA[tkr]["trim_threshold"]
-        assert operational == displayed == 0.13125, (
+        target = convex_engine.CONVEX_INSTRUMENTS[tkr]["target_weight"]
+        assert operational == displayed == pytest.approx(target * convex_engine.TRIM_MULTIPLE), (
             f"{tkr}: soglia operativa {operational} disallineata dalla soglia mostrata {displayed}"
         )
 

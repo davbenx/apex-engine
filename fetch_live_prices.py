@@ -38,6 +38,10 @@ CONVEX_TICKERS = {
     "WBTC": "WBTC-ETFP.MI",
 }
 
+# Stesso strumento, in euro, su un'altra borsa: si usa solo se ha una chiusura piu'
+# recente (a dicembre 2026 NTSG.MI e' rimasto fermo per giorni su Yahoo).
+FALLBACK_TICKERS = {"NTSG": ("NTSG.DE",), "PPFB": ("PPFB.DE",), "WBTC": ("WBTC.PA",)}
+
 OUTPUT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_prices_cache.json")
 
 
@@ -48,17 +52,27 @@ def _fetch_chart(ticker, rng="5d", interval="1d"):
         return json.loads(res.read().decode())
 
 
+def _last_close(ticker):
+    """(data, prezzo) dell'ultima chiusura disponibile."""
+    result = _fetch_chart(ticker, rng="5d")["chart"]["result"][0]
+    closes = result["indicators"]["quote"][0]["close"]
+    ts, price = next((t, c) for t, c in zip(reversed(result["timestamp"]), reversed(closes)) if c is not None)
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).date(), float(price)
+
+
 def fetch_convex_prices():
     prices = {}
     for key, ticker in CONVEX_TICKERS.items():
-        try:
-            data = _fetch_chart(ticker, rng="5d")
-            closes = data["chart"]["result"][0]["indicators"]["quote"][0]["close"]
-            last = next(c for c in reversed(closes) if c is not None)
-            prices[key] = float(last)
-            print(f"  {key:6s} ({ticker:14s}): {last:.4f}")
-        except Exception as e:
-            print(f"  {key:6s} ({ticker:14s}): ERRORE - {e}")
+        quotes = []
+        for candidate in (ticker, *FALLBACK_TICKERS.get(key, ())):
+            try:
+                quotes.append((*_last_close(candidate), candidate))
+            except Exception as e:
+                print(f"  {key:6s} ({candidate:14s}): ERRORE - {e}")
+        if quotes:
+            day, price, used = max(quotes, key=lambda q: q[0])  # a parita' di data vince la prima
+            prices[key] = price
+            print(f"  {key:6s} ({used:14s}): {price:.4f} del {day}")
     return prices
 
 

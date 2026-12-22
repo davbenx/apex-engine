@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tax_engine import apply_italian_tax, liquidation_tax_adjusted_nav, TAX_RATE_ITALY_FLAT
+from tax_engine import apply_italian_tax, liquidation_tax_adjusted_nav, _settle, TAX_RATE_ITALY_FLAT, US_DIVIDEND_TAX
 
 
 def test_italian_tax_capital_income_pays_flat_26_on_realized_gain_only():
@@ -293,3 +293,55 @@ def test_missing_tax_type_raises_clear_error_at_entry_not_mid_simulation():
     returns = pd.DataFrame({"A": [0.05, -0.02], "B": [0.01, 0.01]})
     with pytest.raises(ValueError, match="tax_types"):
         apply_italian_tax(returns, {"A": 0.5, "B": 0.5}, tax_types={"A": "REDDITO_CAPITALE"})
+
+
+# --- Regole italiane corrette il 22/12/2026 -----------------------------------
+RD, RC, GOV = "REDDITO_DIVERSO", "REDDITO_CAPITALE", "TITOLI_STATO"
+
+
+def test_etf_loss_enters_the_loss_pool_and_offsets_etc_gain():
+    """La minus di un ETF e' un reddito diverso: compensa la plus di un ETC."""
+    pool = {}
+    assert _settle({"ETF": -100.0}, {"ETF": RC}, pool, 2026) == 0.0
+    assert pool == {2026: 100.0}
+    assert _settle({"ORO": 100.0}, {"ORO": RD}, pool, 2027) == pytest.approx(0.0)
+
+
+def test_etf_gain_is_never_offset():
+    """La plus di un ETF e' un reddito di capitale: paga il 26% anche con lo zainetto pieno."""
+    pool = {2026: 1000.0}
+    assert _settle({"ETF": 100.0}, {"ETF": RC}, pool, 2026) == pytest.approx(26.0)
+    assert pool == {2026: 1000.0}
+
+
+def test_losses_expire_after_the_fourth_following_year():
+    assert _settle({"ORO": 100.0}, {"ORO": RD}, {2020: 100.0}, 2024) == pytest.approx(0.0)
+    assert _settle({"ORO": 100.0}, {"ORO": RD}, {2020: 100.0}, 2025) == pytest.approx(26.0)
+
+
+def test_government_bonds_pay_reduced_rate_and_losses_count_less():
+    pool = {}
+    assert _settle({"BTP": 100.0}, {"BTP": GOV}, pool, 2026) == pytest.approx(12.5)
+    _settle({"BTP": -100.0}, {"BTP": GOV}, pool, 2026)
+    assert pool[2026] == pytest.approx(48.0769, abs=1e-3)
+
+
+def test_stamp_duty_dividends_and_internal_rotation_reduce_the_net():
+    idx = pd.date_range("2024-01-31", periods=25, freq="ME")
+    r = pd.DataFrame({"A": 0.01}, index=idx)
+    base = dict(target_weights={"A": 1.0}, tax_types={"A": RD})
+    plain = (1 + apply_italian_tax(r, **base)).prod()
+    assert plain == pytest.approx(1.01 ** 25)  # mai venduto, nessuna tassa
+    stamp = (1 + apply_italian_tax(r, **base, stamp_duty=0.002)).prod()
+    assert stamp == pytest.approx(plain * (1 - 0.002 / 12) ** 25, rel=1e-4)
+    divs = (1 + apply_italian_tax(r, **base, dividend_yield={"A": 0.03})).prod()
+    assert divs == pytest.approx(plain * (1 - 0.03 * US_DIVIDEND_TAX / 12) ** 25, rel=1e-3)
+    rotation = pd.Series(0.0, index=idx)
+    rotation.iloc[11] = 1.0  # vende e ricompra tutto dopo 12 mesi
+    rotated = (1 + apply_italian_tax(r, **base, internal_turnover={"A": rotation})).iloc[:12].prod()
+    assert rotated == pytest.approx(1 + (1.01 ** 12 - 1) * 0.74)
+
+
+def test_unknown_tax_type_is_rejected():
+    with pytest.raises(ValueError):
+        apply_italian_tax(pd.DataFrame({"A": [0.1]}), {"A": 1.0}, tax_types={"A": "BOH"})

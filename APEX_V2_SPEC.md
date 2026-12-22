@@ -39,7 +39,7 @@ p<0.001, confermato anche su split temporale in-sample/out-of-sample.
 | Posizione azionaria reale | Basket di 15 titoli individuali | Selezionati per basso beta (vs SPY, §8.29) tra i membri storici (point-in-time) dell'S&P 500 |
 | Obbligazionario | IEF (ETF Treasury 7-10y) | Sia segnale sia posizione |
 | Oro | GLD (ETF oro fisico) | Sia segnale sia posizione |
-| Crypto | BTC-USD + rotazione altcoin (Crypto Frontier Venture) | Sia segnale (BTC-USD, regime dual bull/bear) sia posizione. **Aggiornamento**: la rotazione verso altcoin, testata e respinta nella v2 originale (peggiorava Sharpe/Calmar — vedi nota sotto), è stata reintrodotta in produzione con un disegno diverso (breakout Donchian + gate di ampiezza "altseason", non selezione per momentum) — vedi `CRYPTO_VENTURE_SPEC.md` per la spec completa e §8.32 sotto |
+| Crypto | BTC-USD tramite ETP. **Dal 22/12/2026 la rotazione altcoin e' tolta (§26.3)**; quanto segue e' storico | Sia segnale (BTC-USD, regime dual bull/bear) sia posizione. **Aggiornamento**: la rotazione verso altcoin, testata e respinta nella v2 originale (peggiorava Sharpe/Calmar — vedi nota sotto), è stata reintrodotta in produzione con un disegno diverso (breakout Donchian + gate di ampiezza "altseason", non selezione per momentum) — vedi `CRYPTO_VENTURE_SPEC.md` per la spec completa e §8.32 sotto |
 | Porto sicuro / cash-equivalent | Cash residuo (non investito) | Nella versione di ricerca era SHY; in produzione, se SHY non è tradabile facilmente, tenere cash puro — l'impatto misurato è marginale |
 
 **Perché titoli individuali e non un ETF azionario:** un ETF UCITS genera "redditi di
@@ -2864,3 +2864,114 @@ standalone sui dati reali di `equity.json` (Sharpe 1.35, Calmar 1.78 —
 coerenti con i range 1.39-1.56 / ~1.98 citati nei test di ricerca di
 questa sessione, non identici perché quei test erano su campioni diversi).
 22/22 test engine invariati.
+
+---
+
+## 26. Audit del 22/12/2026: errori corretti, dati verificati, strategia al netto delle tasse
+
+Questa sezione prevale su quelle precedenti dove i numeri non coincidono.
+
+### 26.1 Errori corretti nel codice
+
+| Errore | Correzione |
+|---|---|
+| Il rendimento azionario della settimana usava il segnale della stessa settimana (fuga di informazione) | Rendimento del paniere tenuto, peso deciso prima |
+| Rendimenti di Apex in dollari sommati a quelli di Convex in euro | Tutto in euro |
+| Segnali live su prezzi senza dividendi, backtest con dividendi | Prezzi rettificati in entrambi |
+| Live giornaliero, backtest mensile | Pesi cambiati solo alla decisione mensile |
+| Liquidita' a rendimento zero nel live | Rende come XEON.DE |
+| Rotazione trimestrale del paniere non tassata; minus degli ETF date per perse; zainetto senza scadenza | Motore fiscale rifatto (`framework/tax_engine.py`) |
+| Metriche della dashboard scritte a mano | Calcolate dalle serie |
+| Motore altcoin sopra il 100% investito a novembre 2026 | Motore tolto dal live |
+
+### 26.2 Dati verificati contro fonti esterne
+
+| Serie | Esito |
+|---|---|
+| SPY, IEF, GLD, VFINX, VUSTX, oro, T-Bill, BTC, DBMF, VBR, DFSVX, NAESX | Corrette (correlazione oltre 0,998 con Yahoo) |
+| Azioni mondo, small value, S&P 500, oro, liquidita', NTSG in euro | Coerenti con gli ETF europei reali |
+| Obbligazioni prima del 2002 | **Corrette**: VUSTX (30 anni) sostituito da `IEF_proxy_weekly.csv` |
+| Titoli S&P 500 delistati | **Corretti**: 13 societa' acquisite o fallite usavano i prezzi dell'acquirente (XLNX = AMD, FRC = JPM) e altre sigle erano di societa' diverse (COL, EP, STI, BBT). Copertura 92-94% nel 2012-2013, dal 96% al 99% negli anni dal 2014 in poi |
+| Managed futures (DBMFE) | **Corretta**: la serie era coperta dal cambio, DBMFE non lo e'; prima del 2007 rendeva il doppio dei gestori veri (9,7% contro 4,6% l'anno oltre la liquidita') |
+| Altcoin | **Sbagliate**: 16 file su 132 non corrispondono al token; universo scelto col senno di poi |
+
+Fonti dei titoli spariti: Quandl WIKI (fino a 2018-03), archivi Kaggle `jacksoncrow` e
+`paultimothymooney`, `defeatbeta/yahoo-finance-data` (Hugging Face, licenza ODC-BY), Alpha Vantage;
+per i semplici cambi di sigla la societa' attuale. Ogni tratto e' stato unito solo dopo aver
+verificato una correlazione settimanale oltre 0,97 con quello precedente.
+Questi prezzi **non sono nel repository pubblico**, perche' la licenza di alcune fonti non e'
+verificata: senza, rigenerare le serie di Apex da' numeri un po' diversi da quelli pubblicati.
+Effetto su Apex: rendimento lordo in dollari dal 2012 da 13,6% a 14,2%, Sharpe da 1,03 a 1,09.
+Restano incompleti 15 titoli: APC, CBS, CELG, CXO, DISH, FLIR, INFO, PXD, SBNY, SIVB, STI, VIAB,
+VIAC, WCG, WRK. BTC entra solo da ottobre 2014.
+Managed futures prima del 2007: mesi dal modello AQR, media e volatilita' dal BTOP50 (BarclayHedge).
+`datasets/test_price_identity.py` impedisce che gli errori sui titoli ritornino.
+
+### 26.3 Altcoin: nessun vantaggio utilizzabile
+
+Prova e numeri completi in `comparative_studies/altcoin_edge_binance_test.py`. Con l'universo
+dell'epoca (top 25) il guadagno medio oltre BTC e' +4% per operazione (t = 0,9), contro il +20%
+con i token scelti col senno di poi. Token presi a caso negli stessi giorni rendono quasi
+uguale. Al netto, dal 2022, ogni universo provato rende meno di BTC con lo stesso filtro.
+
+### 26.4 Strategia per un residente in Italia
+
+Obiettivo: **100% Convex, 0% Apex**; pesi Convex **45% NTSG, 15% AVWS, 25% DBMFE, 7,5% PPFB, 7,5% WBTC**.
+PAC sullo strumento piu' indietro, vendite solo su oro e Bitcoin oltre 1,75 volte il target.
+Netto, vendendo tutto alla fine (`comparative_studies/convex_netto_italia.py`):
+rendimento annuo / Sharpe / calo massimo, fino a novembre 2026.
+
+| | 1990-2012 | 2013-2026 | Intero periodo |
+|---|---|---|---|
+| Convex in produzione | 6,4 / 0,41 / -20,6 | 12,4 / 1,22 / -11,4 | 8,8 / 0,73 / -20,6 |
+| 45/10/25/15/5 | 6,4 / 0,42 / -19,6 | 11,0 / 1,23 / -9,2 | 8,4 / 0,73 / -19,6 |
+| Trend per meta' coperto (MFEH) | 6,6 / 0,46 / -18,6 | 12,1 / 1,21 / -11,5 | 8,8 / 0,76 / -18,6 |
+| Solo azioni mondo | 4,5 / 0,18 / -47,6 | 10,3 / 0,92 / -16,7 | 7,0 / 0,44 / -47,6 |
+
+I pesi 45/10/25/15/5, proposti con la vecchia serie dei managed futures, **sono stati ritirati**:
+con i dati corretti lo Sharpe e' identico e il rendimento piu' basso di 0,5-1,3 punti.
+
+Su 113 combinazioni di pesi **nessuna** batte quella in produzione per Sharpe e rendimento sia nel
+1990-2012 sia nel 2013-2026. Anche il vecchio candidato con DBMFE al 35% e NTSG al 35% non ha
+vantaggi (Sharpe -0,01, intervallo da -0,05 a +0,04).
+
+Quota di Apex nel mix, al netto, fino ad agosto 2026:
+
+| Apex | dal 1990 | dal 2013 | dal 2020-09 |
+|---|---|---|---|
+| 0% | 8,9 / 0,73 / -20,6 | 12,7 / 1,25 / -11,4 | 12,3 / 1,21 / -8,4 |
+| 15% | 8,6 / 0,75 / -18,1 | 12,2 / 1,25 / -10,4 | 12,7 / 1,27 / -7,2 |
+| 30% | 8,3 / 0,75 / -15,7 | 11,6 / 1,22 / -9,5 | 13,0 / 1,28 / -6,0 |
+| 70% (precedente) | 7,3 / 0,66 / -11,2 | 10,2 / 1,01 / -10,5 | 13,8 / 1,14 / -10,4 |
+| 100% | 6,5 / 0,53 / -15,1 | 9,0 / 0,80 / -15,1 | 14,3 / 0,99 / -15,1 |
+
+Fino al 30% la differenza di Sharpe non e' significativa: un po' di Apex riduce i cali e costa
+0,3-0,6 punti l'anno sul lungo periodo. Oltre il 50% peggiora. Dal 2020 Apex rende di piu', ma i
+suoi parametri sono stati ritoccati guardando quegli anni.
+
+### 26.5 Altri strumenti provati
+
+Ognuno al 10%, preso in proporzione da tutto Convex, netto, bootstrap a blocchi di 12 mesi.
+Nessuno supera la soglia del 95% per uno strumento comprabile in Europa: con 25 prove uno o due
+risultati "buoni" sono attesi per caso.
+
+| Strumento | Differenza Sharpe | Rendimento annuo |
+|---|---|---|
+| Trend coperto EUR (MFEH) | +0,03 (93%) | -0,3 |
+| Cat bond (SHRIX in USD; in Europa CATB, da dicembre 2025) | +0,03 (91%) | -0,6 |
+| Altri gestori trend (AHL, AQR, KMLM, AlphaSimplex) | da -0,03 a +0,03 | da -0,3 a -0,7 |
+| Protezioni con opzioni (VXTH, TAIL, PHDG), vendita di put | da -0,03 a +0,01 | da -0,1 a -1,7 |
+| Materie prime, argento, minerari oro | da -0,08 a -0,02 | da 0,0 a -0,6 |
+| Azioni momentum, qualita', min vol, emergenti, immobili | da -0,05 a -0,01 | da 0,0 a -1,1 |
+| Titoli di Stato euro, inflazione, high yield, merger arbitrage | da -0,04 a 0,00 | da -0,3 a -1,4 |
+| Anti-beta (BTAL) | 0,00 | -1,2 |
+| Style premia (QSPIX, non venduto in Europa) | +0,07 (95%) | -0,1 |
+
+Aggiungere un mercato ad Apex (materie prime, argento, immobili, emergenti, azioni ex-USA,
+Treasury 20+, dollaro): da -0,07 a +0,03 di Sharpe, nessun vantaggio.
+Senza versamenti mensili Convex non si ribilancia: il Bitcoin, arrivato nel 2014, non sarebbe quasi
+mai stato comprato. L'importo del PAC, da 200 a 3.000 euro al mese, non cambia le conclusioni.
+
+Oro e Bitcoin si comprano con ETC ed ETP: 26% e compensazione delle minusvalenze, contro il 33%
+non compensabile con gli altri titoli del Bitcoin diretto. Regole fiscali da confermare con un
+commercialista.

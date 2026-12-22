@@ -1,0 +1,4 @@
+# L'interfaccia e' disegnata per il fondo scuro: senza questa riga, chi ha il sistema
+# in modalita' chiara vede testi quasi bianchi su bianco.
+[theme]
+base = "dark"

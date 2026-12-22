@@ -7,7 +7,7 @@ Unione tra rigore matematico istituzionale e massima semplicità operativa retai
 Specifiche Strutturali:
   - 100% Capitale Versato (Zero debito a margine personale).
   - 5 Strumenti UCITS/ETC armonizzati con ISIN verificati.
-  - Leva implicita istituzionale: NTSG (1.5x su 60% equity + 40% bond futures).
+  - Leva implicita: NTSG vale 1,5x (90% azioni mondiali + 60% Treasury tramite futures).
   - Esposizione Nozionale Totale = 122.5% del capitale.
   - Ribilanciamento a costo fiscale zero tramite PAC mensile ("Water-Filling").
   - Monitoraggio delle soglie di Trim asimmetriche con compensazione minusvalenze (ETC).
@@ -22,6 +22,11 @@ import pandas as pd
 # ==============================================================================
 # PARAMETRI STRUTTURALI CONVEX STACK (5 ASSET UCITS)
 # ==============================================================================
+# Pesi 45/15/25/7,5/7,5. Riverificati il 22/12/2026 al NETTO delle tasse italiane, in euro,
+# 1990-2026 (validation_suite/comparative_studies/convex_netto_italia.py): nessuna
+# combinazione provata ha un rapporto rendimento/rischio migliore in modo significativo.
+# Unica fonte per pesi e soglie: dashboard, promemoria e backtest leggono da qui.
+TRIM_MULTIPLE = 1.75  # oro e Bitcoin: si vende l'eccesso solo oltre 1,75 volte il target, a fine trimestre
 
 CONVEX_INSTRUMENTS = {
     "NTSG": {
@@ -32,7 +37,7 @@ CONVEX_INSTRUMENTS = {
         "tolerance_min": 0.40,       # Banda min: 40%
         "tolerance_max": 0.50,       # Banda max: 50%
         "ter": 0.0025,               # 0.25% annuo
-        "tax_type": "REDDITO_CAPITALE", # ETF: minus non compensabili
+        "tax_type": "REDDITO_CAPITALE", # ETF: le plus non si compensano, le minus entrano nello zainetto
         "asset_class": "Azionario Globale + Obbligazionario a Leva",
         "equity_leg": 0.90,          # 45% * 0.90 = 40.5% esposizione azionaria
         "bond_leg": 0.60,            # 45% * 0.60 = 27.0% esposizione obbligazionaria
@@ -84,8 +89,8 @@ CONVEX_INSTRUMENTS = {
                                       # dell'utente). SGLN.L e' l'alternativa in GBp.
         "isin": "IE00B4ND3602",
         "target_weight": 0.075,      # 7.5% del capitale
-        "tolerance_min": 0.045,      # 4.5%
-        "tolerance_max": 0.13125,    # 13.125% = target x1.75 (+75% sopra target, verifica trimestrale)
+        "tolerance_min": 0.045,
+        "tolerance_max": 0.075 * TRIM_MULTIPLE,
         "ter": 0.0012,               # 0.12% annuo
         "tax_type": "REDDITO_DIVERSO", # ETC: COMPENSA MINUSVALENZE!
         "asset_class": "Oro Fisico (Riserva Reale)",
@@ -101,19 +106,8 @@ CONVEX_INSTRUMENTS = {
                                       # quotabile via Yahoo, ~EUR 16/quota, plausibile.
         "isin": "GB00BJYDH287",
         "target_weight": 0.075,      # 7.5% del capitale
-        "tolerance_min": 0.035,      # 3.5%
-        "tolerance_max": 0.13125,    # 13.125% = target x1.75 (+75% sopra target, verifica
-                                      # trimestrale). Verificato quantitativamente
-                                      # (validation_suite/comparative_studies/
-                                      # convex_trim_threshold_production_verification.py,
-                                      # 144 mesi 2014-2026, netto tasse italiane): +0.15pp
-                                      # CAGR e +0.009 Sharpe vs la soglia precedente
-                                      # (1.5x/11.25%), MaxDD sostanzialmente invariato —
-                                      # effetto reale ma piccolo, non "Sharpe 0.99/MaxDD
-                                      # -15.86%" come affermava in precedenza questo
-                                      # commento: quel claim non e' risultato riproducibile
-                                      # con nessuno script presente nel repository ed e'
-                                      # stato rimosso in sede di audit di robustezza.
+        "tolerance_min": 0.035,
+        "tolerance_max": 0.075 * TRIM_MULTIPLE,
         "ter": 0.0015,               # 0.15% annuo
         "tax_type": "REDDITO_DIVERSO", # ETP: COMPENSA MINUSVALENZE!
         "asset_class": "Bitcoin (Crescita Asimmetrica)",
@@ -242,7 +236,10 @@ def evaluate_convex_stack(
             excess_eur = (w_cur - w_tgt) * total_val
             trim_eur = max(0.0, excess_eur)
 
-            tax_note = "Plusvalenza COMPENSABILE con minusvalenze pregresse (Reddito Diverso ETC/ETP). Disciplina trimestrale: esegui il trim se l'asset chiude il trimestre sopra il 13.13% (+75% sopra target)."
+            tax_note = (
+                "Plusvalenza COMPENSABILE con minusvalenze pregresse, comprese quelle degli ETF (Reddito Diverso ETC/ETP). "
+                f"Vendi l'eccesso solo se a fine trimestre il peso supera il {info['tolerance_max']*100:.2f}% (1,75 volte il target)."
+            )
 
             trim_alerts.append({
                 "asset": k,

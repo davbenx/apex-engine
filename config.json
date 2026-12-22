@@ -3,7 +3,7 @@
     "convex_capital_eur": 100000.0,
     "monthly_pac_eur": 500.0,
     "pac_annual_growth": 0.04,
-    "target_apex_ratio": 0.70,
-    "target_convex_ratio": 0.30,
-    "last_updated": "2026-09-14"
+    "target_apex_ratio": 0.0,
+    "target_convex_ratio": 1.0,
+    "last_updated": "2026-12-22"
 }

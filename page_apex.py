@@ -682,6 +682,7 @@ _m_apex_active = portfolio_manager.get_apex_metrics()
 # PORTFOLIO DATA EXTRACTION (serve sia al callout sopra le tab sia alla tab)
 # ==============================================================================
 alloc = data.get('allocations', {"Equities": 0, "Crypto": 0, "Gold": 0, "Bonds": 0, "Cash": 100})
+signal_alloc = data.get('signal_allocations') or alloc  # segnale dell'ultima settimana conclusa: informativo
 raw_ts = data.get('timestamp', '')
 ts_date = raw_ts.split(',')[0].strip() if ',' in raw_ts else (raw_ts.split(' ')[0] if raw_ts else datetime.datetime.now().strftime('%Y-%m-%d'))
 macro_dates = data.get("macro_dates", {})
@@ -871,7 +872,7 @@ with tab_pf:
     # indipendentemente qui e la' (bug: home_app.py non l'aveva affatto, mostrando
     # "Tutti i sistemi allineati" nella Home mentre questa pagina mostrava
     # correttamente il banner ambra sotto).
-    _max_drift_pct = portfolio_manager.compute_apex_signal_drift_pct(open_pos_raw, alloc)
+    _max_drift_pct = portfolio_manager.compute_apex_signal_drift_pct(open_pos_raw, signal_alloc)
 
     # --- 1. Ordini Operativi & Stato Allineamento ---
     st_html(section_title("Ordini Operativi & Stato Allineamento"))
@@ -997,19 +998,20 @@ with tab_pf:
         value = f"{alloc_pct:.0f}%" if is_active else "in pausa"
         return is_active, value, title
 
-    _eq_active, _eq_val, _eq_title = class_state(alloc.get('Equities', 0), d_eq)
-    _cr_active, _cr_val, _cr_title = class_state(alloc.get('Crypto', 0), d_cr)
-    _g_active, _g_val, _g_title = class_state(alloc.get('Gold', 0), d_g)
-    _b_active, _b_val, _b_title = class_state(alloc.get('Bonds', 0), d_b)
+    _eq_active, _eq_val, _eq_title = class_state(signal_alloc.get('Equities', 0), d_eq)
+    _cr_active, _cr_val, _cr_title = class_state(signal_alloc.get('Crypto', 0), d_cr)
+    _g_active, _g_val, _g_title = class_state(signal_alloc.get('Gold', 0), d_g)
+    _b_active, _b_val, _b_title = class_state(signal_alloc.get('Bonds', 0), d_b)
 
     signals_html = "".join([
         signal_item("Azioni", _eq_val, _eq_title),
         signal_item("Cryptovalute", _cr_val, _cr_title),
         signal_item("Oro", _g_val, _g_title),
         signal_item("Obbligazioni", _b_val, _b_title),
-        signal_item("Liquidità", f"{alloc.get('Cash', 0):.0f}%"),
+        signal_item("Liquidità", f"{signal_alloc.get('Cash', 0):.0f}%"),
     ])
     st_html(f'<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:14px 22px; padding:14px 18px; background:{SURFACE}; border:1px solid {BORDER}; border-radius:10px; margin-bottom:8px;">{signals_html}</div>')
+    st.caption("Segnale dell'ultima settimana conclusa. Il portafoglio cambia solo con la decisione dell'ultimo venerdì del mese.")
     if not data:
         st.caption("Dati live non raggiungibili in questo momento — mostrati gli ultimi valori disponibili localmente, se presenti.")
 
@@ -1227,8 +1229,8 @@ with tab_perf:
     st_html(f"""
     <div style="display:flex; gap:24px; flex-wrap:wrap; margin-bottom:16px;">
         {sub_hero_metric("Crescita Annua Lorda", f"{_m_apex_active['cagr_gross']*100:+.2f}%", f"Netto stimato: {_m_apex_active['cagr_net']*100:+.2f}% annuo", POS if _m_apex_active['cagr_gross'] >= 0 else NEG, primary=True)}
-        {sub_hero_metric("Indice di Sharpe", f"{_m_apex_active['sharpe']:.2f}", "Rendimento rispetto al rischio", POS if _m_apex_active['sharpe'] >= 1.0 else None, primary=True)}
-        {sub_hero_metric("Calo Massimo Storico", f"{_m_apex_active.get('max_drawdown_storico', _m_apex_active['max_drawdown'])*100:.2f}%", "Massima discesa temporanea dal 1987", primary=True)}
+        {sub_hero_metric("Indice di Sharpe", f"{_m_apex_active['sharpe']:.2f}", "Rendimento oltre la liquidità, rispetto al rischio", POS if _m_apex_active['sharpe'] >= 1.0 else None, primary=True)}
+        {sub_hero_metric("Calo Massimo Storico", f"{_m_apex_active.get('max_drawdown_storico', _m_apex_active['max_drawdown'])*100:.2f}%", f"Massima discesa temporanea dal {_m_apex_active['storico_inizio']}", primary=True)}
     </div>
     <div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:24px; padding-top:12px; border-top:1px solid {BORDER};">
         {sub_hero_metric("Volatilità Annua", f"{_m_apex_active['volatility']*100:.1f}%", "Oscillazione media annua del capitale")}
@@ -1237,7 +1239,7 @@ with tab_perf:
     </div>
     """)
     st.caption(
-        f"Metriche calcolate al lordo delle imposte · Periodo di verifica recente: {_m_apex_active.get('test_period', '')} · "
+        f"Metriche in euro, al lordo delle imposte · Periodo di verifica recente: {_m_apex_active.get('test_period', '')} · "
         f"Storico completo: {_m_apex_active.get('storico_period', '')}."
     )
 
@@ -1341,7 +1343,7 @@ with tab_perf:
         st.plotly_chart(fig_dd, use_container_width=True)
 
         st.caption(
-            f"Crescita di 100 € investiti nella strategia Apex a confronto con l'indice S&P 500 ({_ap_nav.index[0].year}–{_ap_nav.index[-1].year})."
+            f"Crescita di 100 € investiti nella strategia Apex a confronto con l'indice S&P 500 in euro ({_ap_nav.index[0].year}–{_ap_nav.index[-1].year})."
         )
 
         st_html(section_title("Tabella dei Rendimenti Mese per Mese"))
@@ -1380,7 +1382,7 @@ with tab_perf:
                 <span style="background: {BADGE_NEUTRAL_BG}; color: {ACCENT}; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 4px; font-family: {MONO};">{len(hist_master):,} OPERAZIONI REGISTRATE</span>
             </div>
             Questo registro include la totalità delle operazioni storiche e recenti generate dalla strategia Apex:<br/>
-            dall'<strong>Allocazione Macro Sistematica (1987–2011)</strong>, alla selezione point-in-time del <strong>Paniere Low-Beta 15 Titoli e Macro (2012–2024)</strong>, alle operazioni del modulo <strong>Crypto Frontier Venture (2018–2024)</strong>, fino al <strong>Portafoglio Tracciato Live (marzo 2024–oggi)</strong>.<br/>
+            dall'<strong>Allocazione Macro Sistematica (1987–2011)</strong>, alla selezione point-in-time del <strong>Paniere Low-Beta 15 Titoli e Macro (2012–2024)</strong>, alle operazioni del vecchio modulo altcoin <strong>Crypto Frontier Venture (2018–2024)</strong>, tolto a dicembre 2026 e <strong>non più compreso nelle metriche</strong>, fino al <strong>Portafoglio Tracciato Live (marzo 2024–oggi)</strong>.<br/>
             Le {num_open} posizioni attualmente aperte sono consultabili nella scheda <em>Portafoglio</em>.
         </div>
         """)
@@ -1598,30 +1600,30 @@ with tab_guide:
         <div style="background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 12px 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <span style="font-weight: 700; font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px;">{get_class_svg("Cryptovalute", 16)} Cryptovalute</span>
-                <span style="background: {BADGE_NEUTRAL_BG}; color: #2E9E70; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-family: {MONO};">RISERVA DIGITALE & VENTURE</span>
+                <span style="background: {BADGE_NEUTRAL_BG}; color: #2E9E70; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-family: {MONO};">BITCOIN TRAMITE ETP</span>
             </div>
-            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Partecipa alla crescita del mondo crypto puntando su Bitcoin e su una selezione di monete emergenti, con protezioni automatiche per limitare le perdite e incassare i profitti. Disattivato durante le crisi prolungate.</div>
+            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Solo Bitcoin, comprato con un ETP quotato (es. WBTC): paga il 26% e compensa le minusvalenze, mentre il Bitcoin diretto paga il 33% e non le compensa. Disattivato quando il trend è negativo.</div>
         </div>
         <div style="background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 12px 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <span style="font-weight: 700; font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px;">{get_class_svg("Oro", 16)} Oro</span>
                 <span style="background: {BADGE_NEUTRAL_BG}; color: {ACCENT}; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-family: {MONO};">BENE RIFUGIO</span>
             </div>
-            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Protezione del potere d'acquisto contro inflazione, svalutazione monetaria e tensioni internazionali. Attivo durante le fasi di crescita dei metalli preziosi.</div>
+            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Protezione del potere d'acquisto contro inflazione, svalutazione monetaria e tensioni internazionali. Si compra con un ETC fisico (es. PPFB), che compensa le minusvalenze. Attivo quando il trend è positivo.</div>
         </div>
         <div style="background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 12px 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <span style="font-weight: 700; font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px;">{get_class_svg("Obbligazioni", 16)} Obbligazioni</span>
                 <span style="background: {BADGE_NEUTRAL_BG}; color: #8B7FC7; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-family: {MONO};">TITOLI DI STATO USA</span>
             </div>
-            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Obbligazioni governative americane a 7-10 anni, allocate quando i tassi di interesse e l'andamento del credito offrono rendimenti sicuri.</div>
+            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Obbligazioni governative americane a 7-10 anni, attive quando il trend è positivo. Si comprano con un ETF UCITS coperto dal cambio: l'IEF americano serve solo per il segnale.</div>
         </div>
         <div style="background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 12px 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <span style="font-weight: 700; font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px;">{get_class_svg("Liquidità", 16)} Liquidità</span>
                 <span style="background: {BADGE_NEUTRAL_BG}; color: {MUTED}; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-family: {MONO};">RISERVA PROTETTA</span>
             </div>
-            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Rifugio sicuro per il capitale nei momenti in cui i mercati scendono. Genera rendimenti di mercato a zero rischio di perdita.</div>
+            <div style="font-size: 12px; opacity: 0.85; line-height: 1.45;">Rifugio sicuro per il capitale nei momenti in cui i mercati scendono. Si tiene in un ETF monetario in euro (es. XEON), che rende circa il tasso della BCE.</div>
         </div>
     </div>
     ''')

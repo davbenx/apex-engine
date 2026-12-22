@@ -330,6 +330,7 @@ with tab_pf:
         """)
 
     # 2. Verifica Soglie di Trim
+    _CI = convex_engine.CONVEX_INSTRUMENTS
     if convex_report.trim_alerts:
         for al in convex_report.trim_alerts:
             st_html(f"""
@@ -348,7 +349,7 @@ with tab_pf:
         <div style="background: rgba(61,220,151,0.06); border: 1px solid rgba(61,220,151,0.25); border-radius: 8px; padding: 14px; margin-bottom: 16px;">
             <div style="color:{POS}; font-weight:700; font-size:13.5px;">TUTTI GLI ASSET SONO DENTRO LE BANDE DI TOLLERANZA</div>
             <div style="font-size:12px; color:{MUTED}; margin-top:3px;">
-                Nessuna vendita necessaria. Bitcoin e Oro sono entrambi sotto la soglia del 13.13% (target ×1.75, verifica trimestrale a +75%).
+                Nessuna vendita necessaria. Oro sotto il {_CI["PPFB"]["tolerance_max"]*100:.2f}% e Bitcoin sotto il {_CI["WBTC"]["tolerance_max"]*100:.2f}% (1,75 volte il target, verifica a fine trimestre).
             </div>
         </div>
         """)
@@ -478,11 +479,7 @@ with tab_metriche:
         _cx_nav["roll_max"] = _cx_nav["value"].cummax()
         _cx_nav["drawdown"] = (_cx_nav["value"] - _cx_nav["roll_max"]) / _cx_nav["roll_max"] * 100.0
 
-        # Metriche ufficiali: da portfolio_manager.get_convex_metrics(), SOLO
-        # il periodo di validazione fuori campione (vedi nota nel modulo) — non
-        # piu' ricalcolate qui da zero sull'intera serie 2000-2026, che mescolava
-        # il periodo usato per scegliere i pesi 45/15/25/7.5/7.5 (TRAIN) con
-        # quello mai visto durante quella scelta (TEST), senza distinzione.
+        # Metriche calcolate dalle serie mensili in portfolio_manager (unica fonte).
         _m_cx = portfolio_manager.get_convex_metrics()
         cagr_gross, cagr_net = _m_cx["cagr_gross"], _m_cx["cagr_net"]
         vol, sharpe, sortino, mdd = _m_cx["volatility"], _m_cx["sharpe"], _m_cx["sortino"], _m_cx["max_drawdown"]
@@ -494,9 +491,9 @@ with tab_metriche:
 
         st_html(f"""
         <div style="display:flex; gap:24px; flex-wrap:wrap; margin-bottom:16px;">
-            {sub_hero_metric("Crescita Annua Lorda", f"{cagr_gross*100:.2f}%", f"Netto stimato (se liquidato): {cagr_net*100:.2f}% annuo", POS if cagr_gross >= 0 else NEG, primary=True)}
-            {sub_hero_metric("Indice di Sharpe", f"{sharpe:.2f}", "Rendimento rispetto al rischio", POS if sharpe >= 1.0 else None, primary=True)}
-            {sub_hero_metric("Calo Massimo Storico", f"{mdd_storico*100:.2f}%", "Massima discesa temporanea dal 1987", primary=True)}
+            {sub_hero_metric("Crescita Annua Lorda", f"{cagr_gross*100:.2f}%", f"Netto, vendendo tutto: {cagr_net*100:.2f}% annuo", POS if cagr_gross >= 0 else NEG, primary=True)}
+            {sub_hero_metric("Indice di Sharpe", f"{sharpe:.2f}", "Rendimento oltre la liquidità, rispetto al rischio", POS if sharpe >= 1.0 else None, primary=True)}
+            {sub_hero_metric("Calo Massimo Storico", f"{mdd_storico*100:.2f}%", f"Massima discesa temporanea dal {_m_cx['storico_inizio']}", primary=True)}
         </div>
         <div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:24px; padding-top:12px; border-top:1px solid {BORDER};">
             {sub_hero_metric("Volatilità Annua", f"{vol*100:.2f}%", "Oscillazione media annua del capitale")}
@@ -505,7 +502,7 @@ with tab_metriche:
         </div>
         """)
         st.caption(
-            f"Metriche calcolate al lordo delle imposte · Periodo di verifica recente: {_m_cx.get('test_period', '')} · "
+            f"Metriche in euro, al lordo delle imposte · Periodo di verifica recente: {_m_cx.get('test_period', '')} · "
             f"Storico completo: {_m_cx.get('storico_period', '')}."
         )
 
@@ -515,7 +512,7 @@ with tab_metriche:
         # ----------------------------------------------------------------------
         st_html(section_title("Crescita del Portafoglio Convex vs S&P 500", top="8px", bottom="8px"))
         st.caption(
-            f"Crescita di 100 € investiti nel portafoglio Convex a confronto con l'indice S&P 500 ({_cx_ret.index[0].year}–{_cx_ret.index[-1].year})."
+            f"Crescita di 100 € investiti nel portafoglio Convex a confronto con l'indice S&P 500 in euro ({_cx_ret.index[0].year}–{_cx_ret.index[-1].year})."
         )
 
         selected_range = st.segmented_control(
@@ -645,7 +642,7 @@ with tab_guida:
     for col, num, title, body in [
         (r1, "1", "Risparmio Mensile (PAC)", "All'inizio di ogni mese, versa la rata di risparmio periodico."),
         (r2, "2", "Verifica del Portafoglio", "Controlla le quote possedute e la liquidità disponibile."),
-        (r3, "3", "Riequilibrio & Trim", "Acquista lo strumento più indietro. Vendi una parte di Oro/BTC solo se saliti oltre il 75% del target."),
+        (r3, "3", "Riequilibrio & Trim", "Acquista lo strumento più indietro. A fine trimestre vendi l'eccesso di Oro/BTC solo se supera 1,75 volte il target."),
     ]:
         with col:
             st_html(f"""
@@ -665,7 +662,7 @@ with tab_guida:
         meta = meta_map.get(key, {})
         target_pct = info.get("target_weight", 0.0) * 100.0
         target_col = _COLOR_MAP.get(key, ACCENT)
-        trim_str = f"Incasso profitti (trim) oltre {meta['trim_threshold']*100:.2f}% (+75% sopra target)" if meta.get("trim_threshold") else "Riequilibrio con nuovi versamenti PAC (nessuna vendita)"
+        trim_str = f"Incasso profitti (trim) oltre {meta['trim_threshold']*100:.2f}% (1,75 volte il target), a fine trimestre" if meta.get("trim_threshold") else "Riequilibrio con nuovi versamenti PAC (nessuna vendita)"
         is_diverso = meta.get("tax_type") == "diverso"
         tax_badge_bg = "rgba(61,220,151,0.12)" if is_diverso else "rgba(255,247,237,0.05)"
         tax_badge_col = POS if is_diverso else MUTED

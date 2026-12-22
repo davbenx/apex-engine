@@ -87,9 +87,9 @@ CONVEX_INSTRUMENTS_METADATA = {
         "exchange": "Borsa Italiana (MIL)",
         "currency": "EUR",
         "ter": 0.0025,
-        "tax_regime": "Reddito di Capitale (non compensa minus)",
+        "tax_regime": "Plus 26% non compensabili; minus nello zainetto",
         "tax_type": "capitale",
-        "target_weight": 0.45,
+        "target_weight": convex_engine.CONVEX_INSTRUMENTS["NTSG"]["target_weight"],
         "trim_threshold": None,
         "role": "Nucleo bilanciato globale a leva 1.5x (90% azionario globale + 60% Treasury USA tramite futures incorporati senza debito a margine)",
         "driver": "Equity Risk Premium + Term Premium con leva strutturale e rebalancing dividend yield.",
@@ -100,9 +100,9 @@ CONVEX_INSTRUMENTS_METADATA = {
         "exchange": "XETRA (FRA)",
         "currency": "EUR",
         "ter": 0.0039,
-        "tax_regime": "Reddito di Capitale (non compensa minus)",
+        "tax_regime": "Plus 26% non compensabili; minus nello zainetto",
         "tax_type": "capitale",
-        "target_weight": 0.15,
+        "target_weight": convex_engine.CONVEX_INSTRUMENTS["AVWS"]["target_weight"],
         "trim_threshold": None,
         "role": "Fattore Small Cap Value globale (esposizione Dimensional factor: Size + Value + Profitability)",
         "driver": "Premio accademico al fattore Value su titoli a bassa capitalizzazione e alta redditività.",
@@ -113,9 +113,9 @@ CONVEX_INSTRUMENTS_METADATA = {
         "exchange": "Euronext Paris (PAR)",
         "currency": "EUR",
         "ter": 0.0075,
-        "tax_regime": "Reddito di Capitale (non compensa minus)",
+        "tax_regime": "Plus 26% non compensabili; minus nello zainetto",
         "tax_type": "capitale",
-        "target_weight": 0.25,
+        "target_weight": convex_engine.CONVEX_INSTRUMENTS["DBMFE"]["target_weight"],
         "trim_threshold": None,
         "role": "Trend-following sistematico multi-asset anti-crisi (Crisis Alpha che replica i 20 maggiori CTA mondiali)",
         "driver": "Long/Short sistematico su 40+ futures (valute, tassi, materie prime, indici) non correlato all'azionario.",
@@ -128,10 +128,10 @@ CONVEX_INSTRUMENTS_METADATA = {
         "ter": 0.0012,
         "tax_regime": "Reddito Diverso (compensa minusvalenze)",
         "tax_type": "diverso",
-        "target_weight": 0.075,
-        "trim_threshold": 0.13125,
+        "target_weight": convex_engine.CONVEX_INSTRUMENTS["PPFB"]["target_weight"],
+        "trim_threshold": convex_engine.CONVEX_INSTRUMENTS["PPFB"]["tolerance_max"],
         "role": "Riserva di valore reale tangibile contro svalutazione monetaria e shock geopolitici sistemici",
-        "driver": "Safe-haven reale senza rischio di credito. Vendita parziale disciplinata solo sopra il 13.13% (+75% target, verifica trimestrale).",
+        "driver": "Bene rifugio reale. Si vende l'eccesso solo oltre 1,75 volte il target, a fine trimestre.",
     },
     "WBTC": {
         "isin": "GB00BJYDH287",
@@ -141,10 +141,10 @@ CONVEX_INSTRUMENTS_METADATA = {
         "ter": 0.0015,
         "tax_regime": "Reddito Diverso (compensa minusvalenze)",
         "tax_type": "diverso",
-        "target_weight": 0.075,
-        "trim_threshold": 0.13125,
+        "target_weight": convex_engine.CONVEX_INSTRUMENTS["WBTC"]["target_weight"],
+        "trim_threshold": convex_engine.CONVEX_INSTRUMENTS["WBTC"]["tolerance_max"],
         "role": "Convessità asimmetrica monetaria digitale e riserva antifragile a scarsità assoluta",
-        "driver": "Rendimenti asimmetrici esponenziali. Trim disciplinato sopra il 13.13% (+75% target, verifica trimestrale) per monetizzare i run rialzisti e riallocare a costo zero.",
+        "driver": "Crescita asimmetrica. Si vende l'eccesso solo oltre 1,75 volte il target, a fine trimestre, usando lo zainetto fiscale.",
     },
 }
 
@@ -214,13 +214,13 @@ def clean_crypto_ticker(sym: Any) -> str:
 def get_default_convex_holdings_100k(prices: Dict[str, float] = None, target_capital: float = 100000.0) -> Dict[str, Any]:
     """
     Calcola le quote di default per un capitale standard di 100.000 € in Convex Stack
-    perfettamente allineato ai pesi target (NTSG 45%, AVWS 15%, DBMFE 25%, PPFB 7.5%, WBTC 7.5%).
+    allineato ai pesi target di convex_engine.CONVEX_INSTRUMENTS.
     La liquidita residua non allocata in quote intere viene assegnata alla cassa fino a raggiungere esattamente 100.000 €.
     """
     base_prices = {"NTSG": 28.69, "AVWS": 25.64, "DBMFE": 123.50, "PPFB": 75.15, "WBTC": 16.60}
     p = {**base_prices, **(prices or {})}
     
-    target_weights = {"NTSG": 0.45, "AVWS": 0.15, "DBMFE": 0.25, "PPFB": 0.075, "WBTC": 0.075}
+    target_weights = {k: v["target_weight"] for k, v in convex_engine.CONVEX_INSTRUMENTS.items()}
     shares = {}
     for k, w in target_weights.items():
         price = max(0.01, float(p.get(k, base_prices.get(k, 1.0))))
@@ -242,8 +242,8 @@ def load_config() -> Dict[str, Any]:
         "convex_capital_eur": 100000.0,
         "monthly_pac_eur": 500.0,
         "pac_annual_growth": 0.04,
-        "target_apex_ratio": 0.70,
-        "target_convex_ratio": 0.30,
+        "target_apex_ratio": 0.0,
+        "target_convex_ratio": 1.0,
         "last_updated": "2026-09-14"
     }
     if os.path.exists(CONFIG_FILE):
@@ -292,256 +292,134 @@ def save_convex_portfolio(data: Dict[str, Any]) -> bool:
 
 
 # ==============================================================================
-# METRICHE REALI CALCOLATE — sostituiscono i placeholder fabbricati precedenti
+# METRICHE — calcolate dalle serie mensili, mai scritte a mano
 # ==============================================================================
-# Fonte: backtest effettivi, non stime. Calcolate il 2026-09-02.
-#   - Apex: motore di produzione (compute_v2_macro_signal, apex_v2_engine.py),
-#     esecuzione settimanale reale (decisione venerdi', esecuzione lunedi',
-#     nessuno stop-loss, crypto solo BTC — configurazione validata come migliore
-#     dopo aver testato 6+ meccanismi di protezione nella sessione di ricerca
-#     principale; ogni altro meccanismo provato peggiora Sharpe e/o MaxDD).
-#     Serie mensile NETTA (tasse italiane 26% CGT + riporto minusvalenze 4 anni
-#     GIA' applicate anno per anno nel motore, essendo Apex una strategia a
-#     trading attivo con realizzo annuale).
-#   - Convex: catena di proxy corretta (pesi di capitale corretti: NTSG 45%/
-#     AVWS 15%/DBMFE 25%/PPFB 7.5%/WBTC 7.5%, NON i pesi nozionali 67.5%/ecc.
-#     erroneamente usati nello script originale; TER corretto 0.3788%/anno;
-#     SENZA l'estensione Fama-French fino al 1963, che si è rivelata rumore
-#     gaussiano iniettato per ~18%+ anche nel caso migliore, non storia reale).
-#     Serie mensile LORDA per costruzione (l'IPS di Convex prevede zero vendite
-#     — ribilanciamento solo tramite nuovi versamenti — quindi le tasse sono
-#     differite alla vendita finale, non realizzate anno per anno come in Apex).
-#     Per un confronto onesto qui viene mostrato un valore "netto" APPROSSIMATO
-#     (haircut del 26% sulla plusvalenza cumulata dell'intera finestra) — è
-#     una stima, non una simulazione fiscale posizione-per-posizione.
-#   - Finestra comune reale a entrambe le serie: 2014-11 -> 2026-08 (142 mesi).
-#     Limitata da BTC-USD (2014-09+, usato sia nel segnale macro Apex sia nella
-#     sleeve WBTC di Convex) e dalla disponibilita' di dati point-in-time.
-#   - Metodologia completa, script e dati grezzi: research/convex/ in
-#     MasterStrategyApp (apex_convex_correlation.py, convex_phase2_full.py,
-#     final_dashboard_stats.pkl).
-# Se questi numeri non vengono più aggiornati con un nuovo backtest, NON
-# aggiungere valori "a occhio" — ricalcolare con gli script sopra o segnalare
-# esplicitamente il dato come stimato/non aggiornato.
-# ==============================================================================
+# Le serie sono in EURO e si rigenerano con:
+#   Apex:   validation_suite/comparative_studies/apex_dashboard_stat_regeneration.py
+#   Convex: validation_suite/comparative_studies/convex_netto_italia.py --scrivi
+# "Netto" = tasse italiane pagate lungo il percorso, bollo compreso; per Convex anche
+# la tassa che si pagherebbe vendendo tutto (Apex realizza gia' quasi tutto ogni anno).
+# Lo Sharpe e' calcolato sul rendimento OLTRE la liquidita' in euro.
+# La finestra recente (dal 2020-09) NON e' una prova fuori campione: i parametri di
+# Apex sono stati ritoccati piu' volte guardandola. Vedi APEX_V2_SPEC.md §26.
+RECENT_START = "2020-09-30"
+LIVE_START = "2026-09-14"
+SERIES_FILES = {
+    "apex_gross": "apex_monthly_returns_extended_gross.csv",
+    "apex_net": "apex_monthly_returns_extended.csv",
+    "convex_gross": "convex_monthly_returns.csv",
+    "convex_net": "convex_monthly_returns_net.csv",
+    "cash": "cash_eur_monthly.csv",
+}
 
-# ==============================================================================
-# PERCHE' SOLO IL PERIODO TEST (fuori campione) — non piu' 2014-2026/2000-2026
-# ==============================================================================
-# Correzione importante: le metriche restituite qui erano prima calcolate sulla
-# finestra COMPLETA (Apex 2014-11/2026-08, Convex 2000-09/2026-08), che include
-# sia il periodo usato per SCEGLIERE i parametri della strategia (TRAIN) sia il
-# periodo mai visto durante quella scelta (TEST) — mescolati senza distinzione,
-# quindi ottimisticamente distorti rispetto a una vera prova fuori campione.
-# Ora restituiscono SOLO il periodo TEST, lo stesso standard walk-forward gia'
-# usato in tutta la ricerca di questo progetto (vedi APEX_V2_SPEC.md §8.25 e
-# research/convex/convex_optimize_v2.py):
-#   - Apex: TRAIN 1987-06-30 -> 2020-08-31 (399 mesi), TEST 2020-09-30 ->
-#     2026-08-31 (72 mesi). Storia TRAIN estesa da 2014-11 a 1987-06 (vedi
-#     apex_dashboard_stat_regeneration.py, richiesto dall'utente "vai il piu'
-#     indietro possibile usando i migliori proxy" — VFINX/VUSTX/GC=F raccordati
-#     con SPY/IEF/GLD reali; selezione azionaria per singolo titolo resta
-#     vincolata al 2012+ per onesta' point-in-time, prima usa il rendimento
-#     dell'indice proxy stesso). Le cifre TEST period sotto sono IDENTICHE a
-#     prima dell'estensione (verificato) — lo split 2020-09-30 e' a valle di
-#     tutta la storia estesa, nessun effetto sulla finestra mostrata.
-#   - Convex: la validazione dei pesi 45/15/25/7.5/7.5 in convex_optimize_v2.py
-#     usa TRAIN 2000-09-30 -> 2013-09-30, TEST 2013-10-31 -> 2026-08-31 (155
-#     mesi, tutti fuori campione). La cifra MOSTRATA in dashboard pero' usa un
-#     SOTTOINSIEME di quel TEST period, 2020-09-30 -> 2026-08-31 (72 mesi) —
-#     la stessa identica finestra di Apex e del combinato, non i 155 mesi
-#     interi: le tre cifre affiancate devono condividere la stessa finestra o
-#     il confronto tra loro (e il combinato che sembra "battere" una delle due
-#     componenti) diventa fuorviante, anche se ciascuna singola cifra resta
-#     onestamente fuori campione. Ricalcolato da convex_monthly_returns.csv
-#     (lorda per costruzione — Convex non vende se non per rari trim).
-#     cagr_net resta l'approssimazione dichiarata (haircut 26% sulla
-#     plusvalenza cumulata del periodo mostrato, non una simulazione fiscale
-#     posizione-per-posizione).
-#
-# ECCEZIONE DICHIARATA: max_drawdown_storico. La tile "Calo Massimo Storico"
-# in dashboard afferma testualmente "il calo peggiore MAI vissuto/registrato"
-# — un'affermazione sull'INTERO storico, non sulla sola finestra TEST. Prima
-# della correzione qui sotto, quella tile mostrava il MaxDD della finestra
-# TEST (72 mesi) pur affermando "mai" — un numero che non supportava la
-# propria etichetta, e che non coincideva con il grafico storico esteso
-# sotto di essa (Apex 1987-06+, Convex 1987-12+, Combinato 1987-12+),
-# segnalato dall'utente come inconsistenza. Ogni funzione sotto espone quindi
-# un secondo campo, max_drawdown_storico, calcolato sull'INTERO storico
-# disponibile (stessa serie del grafico) — unico campo qui che rompe
-# deliberatamente la convenzione "solo TEST period": la propria etichetta
-# in dashboard lo richiede per essere vera.
-# ==============================================================================
+
+def load_monthly_returns() -> pd.DataFrame:
+    """Rendimenti mensili in euro di Apex, Convex e liquidita' (una colonna per serie)."""
+    base_dir = os.path.dirname(__file__)
+    series = {
+        name: pd.read_csv(os.path.join(base_dir, fname), index_col=0, parse_dates=True).iloc[:, 0]
+        for name, fname in SERIES_FILES.items()
+    }
+    # Convex riparte da zero a RECENT_START: chi inizia oggi non ha i trent'anni di
+    # plusvalenze gia' maturate che renderebbero troppo bello il netto recente.
+    fresh = pd.read_csv(os.path.join(base_dir, "convex_recent_returns.csv"), index_col=0, parse_dates=True)
+    return pd.DataFrame({**series, "convex_gross_recent": fresh["gross"], "convex_net_recent": fresh["net"]})
+
+
+def _max_drawdown(r: pd.Series) -> float:
+    nav = pd.concat([pd.Series([1.0]), (1.0 + r).cumprod()])
+    return float((nav / nav.cummax() - 1.0).min())
+
+
+def _metrics(gross: pd.Series, net: pd.Series, cash: pd.Series, recent_pair=None) -> Dict[str, Any]:
+    """recent_pair: serie (lorda, netta) del periodo recente, se diverse dalla coda di quelle storiche."""
+    def stats(r: pd.Series) -> Dict[str, float]:
+        excess = r - cash.reindex(r.index)
+        cagr = float((1.0 + r).prod() ** (12.0 / len(r)) - 1.0)
+        mdd = _max_drawdown(r)
+        downside = float(np.sqrt((np.minimum(excess, 0.0) ** 2).mean()) * np.sqrt(12))
+        return {
+            "cagr": cagr, "volatility": float(r.std() * np.sqrt(12)),
+            "sharpe": float(excess.mean() / r.std() * np.sqrt(12)),
+            "sortino": float(excess.mean() * 12 / downside) if downside > 0 else 0.0,
+            "max_drawdown": mdd, "calmar": cagr / -mdd if mdd < 0 else 0.0,
+        }
+
+    gross, net = gross.dropna(), net.dropna()
+    recent_gross, recent_net = recent_pair or (gross.loc[RECENT_START:], net.loc[RECENT_START:])
+    recent, recent_net = stats(recent_gross.dropna()), stats(recent_net.dropna())
+    full, full_net = stats(gross), stats(net)
+    end = gross.index[-1].year
+    return {
+        **{k: v for k, v in recent.items() if k != "cagr"},
+        "cagr_gross": recent["cagr"], "cagr_net": recent_net["cagr"],
+        "max_drawdown_storico": full["max_drawdown"], "max_drawdown_netto_recente": recent_net["max_drawdown"],
+        "cagr_net_storico": full_net["cagr"], "sharpe_netto_storico": full_net["sharpe"],
+        "max_drawdown_netto_storico": full_net["max_drawdown"],
+        "test_period": f"2020–{end} ({len(gross.loc[RECENT_START:])} mesi)",
+        "storico_period": f"{gross.index[0].year}–{end} ({len(gross)} mesi)",
+        "storico_inizio": gross.index[0].year,
+    }
+
 
 def get_apex_metrics() -> Dict[str, Any]:
-    """Metriche reali di Apex Engine sul solo periodo di validazione fuori
-    campione (TEST 2020-09-30 -> 2026-08-31, 72 mesi mai usati per scegliere
-    i parametri della strategia) — vedi nota sopra per la metodologia.
-    Le metriche di rischio (sharpe/sortino/max_drawdown/calmar/volatility)
-    sono calcolate sulla serie LORDA (apex_monthly_returns_extended_gross.csv,
-    stesso TEST period) -- coerenti con equity.json/il grafico, che non
-    modella alcuna tassa, ed E' la cifra primaria mostrata in dashboard
-    (convenzione lordo-primario/netto-stimato-secondario). I campi
-    *_netto_stimato usano invece la serie netta (apex_monthly_returns_extended.csv,
-    tasse italiane reali modellate anno per anno) -- una stima più rigorosa
-    dell'haircut fisso usato per Convex, ma pur sempre calcolata su un
-    backtest di ricerca separato dalla curva live, non identica ad essa.
-    Rigenerate con select_low_beta_basket e storia estesa a 1987-06 (proxy
-    VFINX/VUSTX/GC=F) — vedi apex_dashboard_stat_regeneration.py e
-    validation_suite/README.md. Le cifre del periodo TEST sono identiche a
-    prima dell'estensione storica (split 2020-09-30 a valle, non impattato).
-
-    Rigenerate una seconda volta dopo l'adozione della pesatura Kelly
-    frazionaria tra le classi macro attive (APEX_V2_SPEC.md §8.30,
-    kelly_fraction=0.25/kelly_window=208 settimane, default di
-    compute_v2_macro_signal — vedi apex_v2_engine.py): il miglioramento e'
-    netto su tutto il periodo TEST (Sharpe 1.245->1.675 con l'universo
-    dell'epoca, vedi sotto per il numero corretto).
-
-    **Rigenerate una TERZA volta dopo la scoperta e correzione (parziale)
-    del survivorship bias nell'universo azionario** (audit di robustezza
-    istituzionale — vedi validation_suite/README.md, sezione "Test di
-    robustezza e invalidazione istituzionale completo"):
-    `select_low_beta_basket` pescava da un universo prezzi costruito dai
-    membri ATTUALI dell'S&P 500, non dall'unione dei membri storici — un
-    titolo delistato/acquisito/rimosso dall'indice era invisibile al
-    backtest anche se eleggibile quell'anno (45% dei membri eleggibili
-    2012 senza alcun file prezzo). Corretto con
-    fetch_delisted_sp500_prices.py (copertura storica dal 60.9% al 77.8%
-    — non al 100%: Yahoo Finance non serve piu' storico per titoli
-    delistati troppo vecchi o con simbolo purgato; altre 3 fonti gratuite
-    testate e scartate, vedi README). Effetto sul periodo TEST: **Sharpe
-    1.675->1.380, MaxDD -10.44%->-10.59%, CAGR lordo 24.66%->20.18%** —
-    la correzione ha ridotto le cifre mostrate, confermando che il bias
-    le gonfiava. Griglia di sensibilita' e PBO-CSCV (9 varianti,
-    apex_v2_sensitivity_grid.py) ripetuti sull'universo corretto: PBO-CSCV
-    37.1% (sotto la soglia di rumore — il ranking resta riproducibile),
-    range di Sharpe 1.334-1.415 (nessun collasso vicino ai parametri di
-    produzione).
-
-    **Rigenerate una QUARTA volta correggendo 2 dei 4 concern residui
-    dell'audit qualitativo** (richiesto dall'utente: "parti con i 4
-    concern"; vedi validation_suite/README.md): (1) una fuga same-bar nel
-    ribasket trimestrale — il basket appena ricostruito con beta calcolata
-    fino alla settimana wk ne guadagnava anche il rendimento, invece di
-    iniziare dalla settimana successiva; (2) il costo di transazione sul
-    turnover INTERNO del basket di 15 titoli (rotazione trimestrale a
-    parita' di peso di classe), invisibile al turnover di classe
-    aggregato e mancante nel backtest pur essendo gia' caricato dal
-    sistema live (backend.update_portfolio, 10bps). Effetto sul periodo
-    TEST: **Sharpe 1.380->1.36, CAGR lordo 20.18%->19.61%, MaxDD
-    -10.59%->-10.44%** (leggermente migliore: rimuovere il vantaggio
-    same-bar riduce anche un po' di rumore favorevole).
-
-    **Rigenerate una QUINTA volta integrando il motore Crypto Frontier Venture
-    nello slot Crypto** (architettura Dual-Regime Bitcoin Core + Altseason
-    Breakout Satellite Top 25, validata 2018-2026):
-    ante-2018 timing macro Bitcoin Core, dal 2018-10 motore Frontier Venture
-    completo con 7 slot liquidi Top 25, breakout Donchian 30d, stop ATR 2.5x,
-    stagnation time-stop a 21 giorni, de-risking free-ride al +125% e trailing
-    stop post-de-risking al -30%. Serie primaria LORDA con tax_enabled=False,
-    serie netta con fiscalità italiana al 26% e zainetto fiscale.
-    Effetto sul periodo TEST (72 mesi OOS): **CAGR lordo 19.61%->21.84%,
-    Sharpe 1.36->1.474, Sortino 2.35->2.456, Calmar 1.88->1.898, Ulcer Index
-    3.62->3.93**. Il Max Drawdown OOS resta rigorosamente controllato a -11.51%
-    e il Max Drawdown storico multi-decennale (1987-2026) resta a -14.83%.
-
-    **Rigenerate una SESTA volta correggendo un bug reale in
-    apex_dashboard_stat_regeneration.py** (`import os` mancante a livello di
-    modulo, causava un NameError inghiottito silenziosamente da un
-    try/except che faceva ricadere l'intera classe Crypto su rendimenti
-    BTC-only, escludendo il motore Frontier Venture dall'intera serie senza
-    alcun segnale visibile — la rigenerazione precedente che produsse i
-    numeri sopra era quindi anch'essa silenziosamente degradata). Effetto
-    sul periodo TEST reincludendo correttamente il motore: **CAGR lordo
-    21.84%->21.10%, Sharpe 1.474->1.361, Sortino 2.456->2.250, Calmar
-    1.898->1.871, Ulcer Index 3.93->6.21** (volatilita' e drawdown piu'
-    realistici del vero motore di rotazione altcoin rispetto al proxy
-    BTC-only che li sottostimava). Il Max Drawdown storico multi-decennale
-    ricalcolato sull'intera serie 1987-2026 coincide ora con quello del solo
-    periodo TEST (-11.28%): il calo peggiore dell'intera storia e' avvenuto
-    proprio dentro la finestra OOS piu' recente, non prima."""
-    return {
-        "name": "Apex Engine (Tattico Alpha)",
-        "cagr_net": 0.1554,
-        "cagr_gross": 0.2110,
-        "volatility": 0.1497,
-        "sharpe": 1.361,
-        "sortino": 2.250,
-        "max_drawdown": -0.1128,
-        "max_drawdown_storico": -0.1128,
-        "calmar": 1.871,
-        "ulcer_index": 6.21,
-        "volatility_netto_stimato": 0.1385,
-        "sharpe_netto_stimato": 1.116,
-        "sortino_netto_stimato": 1.830,
-        "max_drawdown_netto_stimato": -0.1655,
-        "calmar_netto_stimato": 0.939,
-        "test_period": "2020–2026 (72 mesi)",
-        "storico_period": "1987–2026 (471 mesi)",
-        "cash_drag_protection": "100% Liquidità remunerata a tassi governativi T-Bill 3M nelle fasi orso",
-        "philosophy": "Selezione trimestrale di 15 azioni stabili dell'S&P 500, gestione dei trend macro con filtri anti-rumore, allocazione ponderata tra le classi attive e motore crypto a controllo del rischio."
-    }
+    """Metriche in euro di Apex: periodo recente (dal 2020-09) e storico completo."""
+    r = load_monthly_returns()
+    return {"name": "Apex Engine (Tattico)", **_metrics(r["apex_gross"], r["apex_net"], r["cash"])}
 
 
 def get_convex_metrics() -> Dict[str, Any]:
-    """Metriche reali di Convex Stack sul periodo di validazione fuori campione."""
+    """Metriche in euro di Convex con i pesi di produzione e le regole reali (PAC, trim trimestrale)."""
+    r = load_monthly_returns()
+    leverage = sum(v["target_weight"] * max(1.0, v["equity_leg"] + v["bond_leg"])
+                   for v in convex_engine.CONVEX_INSTRUMENTS.values())
     return {
-        "name": "Convex Stack (Strategico PAC)",
-        "cagr_net": 0.1356,
-        "cagr_gross": 0.1688,
-        "volatility": 0.1304,
-        "sharpe": 1.252,
-        "sortino": 1.519,
-        "max_drawdown": -0.1576,
-        "max_drawdown_storico": -0.2116,
-        "calmar": 1.071,
-        "ulcer_index": 3.79,
-        "test_period": "2020–2026 (72 mesi)",
-        "storico_period": "1987–2026 (465 mesi)",
-        "embedded_leverage": "Esposizione amplificata a 1.225x senza debito personale",
-        "philosophy": "Esposizione efficiente su azioni e bond mondiali (NTSG 45%), piccole aziende di valore (AVWS 15%), protezione attiva nelle crisi (DBMFE 25%) e riserve reali in Oro fisico e Bitcoin (7.5% ciascuno)."
+        "name": "Convex Stack (Strategico PAC)", **_metrics(
+            r["convex_gross"], r["convex_net"], r["cash"], (r["convex_gross_recent"], r["convex_net_recent"])),
+        "embedded_leverage": f"Esposizione amplificata a {leverage:.3f}x senza debito personale",
     }
 
 
-def get_combined_dual_engine_metrics() -> Dict[str, Any]:
-    """Metriche reali della combinazione APEX+CONVEX al mix target STANDARD 70/30.
+def get_combined_dual_engine_metrics(target_apex: float = None) -> Dict[str, Any]:
+    """Metriche in euro del mix Apex/Convex alla quota obiettivo (default: config.json)."""
+    if target_apex is None:
+        target_apex = float(load_config()["target_apex_ratio"])
+    r = load_monthly_returns()
+    both = r.dropna(subset=["apex_gross", "convex_gross"])
+    # Senza Apex nel mix si usano anche i mesi piu' recenti, che la sua serie non copre ancora.
+    base = both if target_apex > 0 else r.dropna(subset=["convex_gross"]).fillna({"apex_gross": 0.0, "apex_net": 0.0})
+    mix = {k: target_apex * base[f"apex_{k}"] + (1 - target_apex) * base[f"convex_{k}"] for k in ("gross", "net")}
+    recent = base.loc[RECENT_START:]
+    recent_mix = tuple(target_apex * recent[f"apex_{k}"] + (1 - target_apex) * recent[f"convex_{k}_recent"] for k in ("gross", "net"))
+    m = _metrics(mix["gross"], mix["net"], r["cash"], recent_mix)
+    apex, convex = (_metrics(both[f"{e}_gross"], both[f"{e}_net"], r["cash"]) for e in ("apex", "convex"))
 
-    Ricalcolate insieme al sesto ciclo di get_apex_metrics() (correzione del bug
-    import-os che escludeva silenziosamente il motore Crypto Frontier Venture —
-    vedi il docstring di get_apex_metrics()). Ricalcolate inoltre al vero mix
-    70/30 (apex_dashboard_stat_regeneration.py calcolava qui un blend 50/50,
-    disallineato dal target_apex_ratio=0.70 di default in config.json e dal
-    "70/30 STANDARD" gia' dichiarato in questo stesso docstring — bug corretto)."""
-    return {
-        "name": "APEX CONVEX (Dual-Engine)",
-        "cagr_net": 0.1457,
-        "cagr_gross": 0.2009,
-        "volatility": 0.1217,
-        "sharpe": 1.574,
-        "sortino": 3.072,
-        "max_drawdown": -0.0778,
-        "max_drawdown_storico": -0.0957,
-        "calmar": 2.583,
-        "ulcer_index": 2.98,
-        "correlation": 0.280,
-        "test_period": "2020–2026 (72 mesi)",
-        "storico_period": "1987–2026 (465 mesi)",
+    fresh = get_convex_metrics()
+
+    def it(x: float) -> str:
+        return f"{x * 100:.1f}%".replace(".", ",")
+
+    m.update({
+        "name": "APEX CONVEX",
+        "correlation": float(both["apex_gross"].corr(both["convex_gross"])),
         "synergy_summary": (
-            "Unire il 70% di Apex Engine e il 30% di Convex Stack massimizza il rendimento riducendo al minimo i rischi: "
-            "il portafoglio genera un rendimento del +20,09% medio annuo lordo (+14,57% netto stimato), con una perdita "
-            "massima contenuta ad appena il -7,78% negli ultimi 6 anni e al -9,57% nell'intero storico dal 1987. "
-            "Un risultato nettamente più sicuro rispetto ai singoli motori presi da soli, grazie alla bassissima "
-            "correlazione (0,28) che consente alle due strategie di compensarsi a vicenda."
-        )
-    }
+            f"Al netto delle tasse italiane, dal {m['storico_inizio']} a oggi Convex da solo ha reso il {it(convex['cagr_net_storico'])} "
+            f"l'anno con un calo massimo del {it(convex['max_drawdown_netto_storico'])}; Apex da solo il {it(apex['cagr_net_storico'])} "
+            f"con un calo massimo del {it(apex['max_drawdown_netto_storico'])}. Apex compra e vende spesso e paga le tasse ogni anno; "
+            f"Convex non vende quasi mai e le rimanda. Per questo l'obiettivo è {(1 - target_apex) * 100:.0f}% Convex e {target_apex * 100:.0f}% Apex. "
+            f"Dal 2020 Apex ha reso il {it(apex['cagr_net'])} con un calo del {it(apex['max_drawdown_netto_recente'])}, "
+            f"Convex il {it(fresh['cagr_net'])} con un calo del {it(fresh['max_drawdown_netto_recente'])}; ma le regole di Apex "
+            "sono state scelte guardando proprio quegli anni."
+        ),
+    })
+    return m
 
 
 def compute_unified_portfolio(
     apex_val: float,
     convex_report: convex_engine.ConvexPortfolioReport,
     monthly_pac: float = 500.0,
-    target_apex_ratio: float = 0.70,
+    target_apex_ratio: float = 0.0,
     apex_allocations: Dict[str, float] = None
 ) -> Dict[str, Any]:
     """
@@ -573,7 +451,9 @@ def compute_unified_portfolio(
     # sottopesato (la stessa logica di convex_engine.evaluate_convex_stack).
     smart_flow_note = ""
     smart_flow_destination = "Convex Stack"
-    equilibrio_note = f"I due motori sono in equilibrio ({current_apex_w*100:.1f}% Apex / {current_convex_w*100:.1f}% Convex)."
+    split = f"{current_apex_w*100:.1f}% Apex / {current_convex_w*100:.1f}% Convex"
+    balanced = abs(current_apex_w - target_apex_ratio) <= 0.05
+    equilibrio_note = f"I due motori sono in equilibrio ({split})." if balanced else f"Oggi hai {split}."
     if monthly_pac <= 0:
         # Nessun versamento impostato per questo mese — non c'è nulla da
         # consigliare (né qui né sotto: convex_report.pac_action è None in
@@ -598,6 +478,12 @@ def compute_unified_portfolio(
         # strumenti già al target esatto) — non c'è nulla da consigliare, non
         # è un errore da nascondere con un crash.
         smart_flow_note = f"{equilibrio_note} Nessun asset risulta sottopesato al momento."
+
+    if current_apex_w > target_apex_ratio + 0.05:
+        smart_flow_note += (
+            f" Apex pesa {current_apex_w*100:.0f}% contro un obiettivo del {target_apex_ratio*100:.0f}%: sposta l'eccesso "
+            f"({(current_apex_w - target_apex_ratio) * tot_wealth:,.0f} €) su Convex quando Apex è in liquidità, così non realizzi plusvalenze."
+        ).replace(",", ".")
 
     # Raggi X aggregati delle macro-asset class su tutto il patrimonio.
     # Apex: pesi REALI correnti (v. apex_allocations sopra) — mai sommano oltre
@@ -649,103 +535,65 @@ def compute_unified_portfolio(
     }
 
 
+def _history_frame(returns: pd.Series) -> pd.DataFrame:
+    df = pd.DataFrame({"return": returns})
+    df["value"] = (1.0 + returns).cumprod() * 100.0
+    return df
+
+
+def _add_drawdown(df: pd.DataFrame) -> pd.DataFrame:
+    df["roll_max"] = df["value"].cummax()
+    df["drawdown"] = (df["value"] / df["roll_max"] - 1.0) * 100.0
+    return df
+
+
 def load_apex_contiguous_history() -> pd.DataFrame:
-    """
-    Carica la serie storica lorda di Apex Engine (471 mesi 1987-06 -> 2026-08)
-    e raccorda in modo contiguo (senza salti o scalini) gli eventuali dati di operatività
-    reale (live) registrati a partire dal 14 settembre 2026.
-    Restituisce un DataFrame con colonne ['return', 'value', 'roll_max', 'drawdown'].
-    """
-    base_dir = os.path.dirname(__file__)
-    apex_file = os.path.join(base_dir, "apex_monthly_returns_extended_gross.csv")
-    if not os.path.exists(apex_file):
-        return pd.DataFrame()
+    """Serie storica lorda di Apex in euro, proseguita con l'operativita' reale dal 14/09/2026.
 
-    apex_ret = pd.read_csv(apex_file, index_col=0, parse_dates=True).iloc[:, 0]
-    df_apex = pd.DataFrame({"return": apex_ret})
-    df_apex["value"] = (1.0 + apex_ret).cumprod() * 100.0
-
-    # Raccordo contiguo con equity.json per eventuali registrazioni live dal 2026-09-14 in poi
-    eq_file = os.path.join(base_dir, "equity.json")
-    if os.path.exists(eq_file):
-        try:
-            with open(eq_file, "r") as f:
-                eq_data = json.load(f)
-            hist = eq_data.get("history", [])
-            live_entries = [h for h in hist if h.get("date", "") >= "2026-09-14" and h.get("value", 0) > 0]
-            if live_entries:
-                v_bt_last = df_apex["value"].iloc[-1]
-                v_live_base = live_entries[0]["value"]
-                for e in live_entries:
-                    dt = pd.to_datetime(e["date"])
-                    val_contiguous = v_bt_last * (e["value"] / v_live_base)
-                    df_apex.loc[dt, "value"] = val_contiguous
-                df_apex = df_apex.sort_index()
-                df_apex["return"] = df_apex["value"].pct_change().fillna(df_apex["return"].iloc[0])
-        except Exception:
-            pass
-
-    df_apex["roll_max"] = df_apex["value"].cummax()
-    df_apex["drawdown"] = (df_apex["value"] - df_apex["roll_max"]) / df_apex["roll_max"] * 100.0
-    return df_apex
+    Dal 14/09 al 22/12/2026 legge apex_live_eur_2026.csv: ricostruito dallo storico git con
+    il cambio applicato solo alla quota investita (la liquidita' era in euro, a tasso zero).
+    Dopo, equity.json: in dollari, convertito col cambio salvato ogni giorno da backend.py.
+    Le voci senza cambio non si mostrano.
+    Restituisce ['return', 'value', 'roll_max', 'drawdown']."""
+    df = _history_frame(load_monthly_returns()["apex_gross"].dropna())
+    eq_file = os.path.join(os.path.dirname(__file__), "equity.json")
+    try:
+        with open(eq_file, "r") as f:
+            history = json.load(f).get("history", [])
+    except (OSError, ValueError):
+        history = []
+    past = pd.read_csv(os.path.join(os.path.dirname(__file__), "apex_live_eur_2026.csv"), index_col=0, parse_dates=True)["value"]
+    live = {
+        pd.Timestamp(h["date"]): h["value"] / h["eur_usd"] for h in history
+        if pd.Timestamp(h.get("date", LIVE_START)) >= past.index[-1] and h.get("value", 0) > 0 and h.get("eur_usd")
+    }
+    s = past
+    if live:
+        new = pd.Series(live).sort_index()
+        s = pd.concat([past.iloc[:-1] if new.index[0] == past.index[-1] else past, new / new.iloc[0] * past.iloc[-1]])
+    s = s / s.iloc[0] * df["value"].iloc[-1]
+    return _add_drawdown(pd.concat([df, pd.DataFrame({"return": s.pct_change().fillna(0.0), "value": s})]))
 
 
 def load_convex_contiguous_history() -> pd.DataFrame:
-    """
-    Carica la serie storica lorda di Convex Stack (465 mesi 1987-12 -> 2026-08)
-    e raccorda in modo contiguo gli eventuali dati di operatività reale a partire dal
-    14 settembre 2026.
-    Restituisce un DataFrame con colonne ['return', 'value', 'roll_max', 'drawdown'].
-    """
-    base_dir = os.path.dirname(__file__)
-    conv_file = os.path.join(base_dir, "convex_monthly_returns.csv")
-    if not os.path.exists(conv_file):
-        return pd.DataFrame()
-
-    cx_ret = pd.read_csv(conv_file, index_col=0, parse_dates=True).iloc[:, 0]
-    df_cx = pd.DataFrame({"return": cx_ret})
-    df_cx["value"] = (1.0 + cx_ret).cumprod() * 100.0
-
-    # Raccordo contiguo con l'operativita' reale dal 14 settembre 2026 in poi
-    live_dt = pd.Timestamp("2026-09-14")
-    if live_dt > df_cx.index[-1]:
-        df_cx.loc[live_dt, "value"] = df_cx["value"].iloc[-1]
-        df_cx.loc[live_dt, "return"] = 0.0
-        df_cx = df_cx.sort_index()
-
-    df_cx["roll_max"] = df_cx["value"].cummax()
-    df_cx["drawdown"] = (df_cx["value"] - df_cx["roll_max"]) / df_cx["roll_max"] * 100.0
-    return df_cx
+    """Serie storica lorda di Convex in euro, con i pesi di produzione.
+    Restituisce ['return', 'value', 'roll_max', 'drawdown']."""
+    return _add_drawdown(_history_frame(load_monthly_returns()["convex_gross"].dropna()))
 
 
 def load_combined_monthly_history(target_apex: float = 0.50, target_convex: float = 0.50) -> pd.DataFrame:
-    """
-    Carica le serie storiche contigue di Apex Engine (471 mesi dal 1987-06 al 2026-08,
-    estendibile con i dati live dal 2026-09-14) e di Convex Stack (465 mesi dal 1987-12
-    al 2026-08), e genera la serie di rendimenti e NAV Base 100 del portafoglio combinato
-    sull'intersezione delle due. Lettura da disco ad ogni chiamata, nessuna cache.
-    """
-    df_apex = load_apex_contiguous_history()
-    df_cx = load_convex_contiguous_history()
-
-    if df_apex.empty or df_cx.empty:
+    """Serie lorda in euro del mix, sui mesi comuni ai motori con quota maggiore di zero."""
+    r = load_monthly_returns()
+    parts = [(w, r[c]) for w, c in ((target_apex, "apex_gross"), (target_convex, "convex_gross")) if w > 0]
+    if not parts:
         return pd.DataFrame()
-
-    common = df_apex.index.intersection(df_cx.index)
-    if len(common) == 0:
-        return pd.DataFrame()
-
-    comb_ret = target_apex * df_apex["return"].loc[common] + target_convex * df_cx["return"].loc[common]
-    df_comb = pd.DataFrame({"return": comb_ret})
-    df_comb["value"] = (1.0 + comb_ret).cumprod() * 100.0
-    df_comb["roll_max"] = df_comb["value"].cummax()
-    df_comb["drawdown"] = (df_comb["value"] - df_comb["roll_max"]) / df_comb["roll_max"] * 100.0
-    return df_comb
+    mix = pd.concat([w * s for w, s in parts], axis=1).dropna().sum(axis=1)
+    return _add_drawdown(_history_frame(mix))
 
 
 def load_monthly_benchmark_spy(start_date=None) -> pd.Series:
     """
-    Carica lo storico mensile del benchmark SPY (1993–2026) da file locale statico.
+    Storico mensile dell'S&P 500 in EURO con dividendi reinvestiti (1986–2026), da file locale.
     Garantisce allineamento temporale al 100%, zero latenza e zero chiamate di rete a runtime.
     """
     base_dir = os.path.dirname(__file__)

@@ -5,6 +5,10 @@
 **Autore:** Antigravity Quantitative Research  
 **Stato:** Validato e Confermato (Walk-Forward OOS 2018–2026, 118 Asset Senza Survivorship Bias)
 
+> **RITIRATO IL 22/12/2026.** Il motore non e' piu' in produzione e i risultati qui sotto non sono
+> validi: universo scelto col senno di poi, 16 file di prezzo di altri token, volume contato male.
+> Vedi `APEX_V2_SPEC.md` §26.3 e `validation_suite/comparative_studies/altcoin_edge_binance_test.py`.
+
 ---
 
 ## 1. Filosofia e Mandato della Strategia

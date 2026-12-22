@@ -1,11 +1,12 @@
 # Apex Engine + Convex Stack
 
-Due motori quantitativi, un'unica dashboard.
+Due motori quantitativi, un'unica dashboard. Dal 22/12/2026 l'obiettivo e' 100% Convex:
+al netto delle tasse italiane Apex non aggiunge abbastanza (`APEX_V2_SPEC.md` §26).
 
 **Apex Engine** — timing multi-asset (isteresi + vol-targeting di portafoglio) su
-SPY / IEF / GLD / BTC-USD, con un basket di 15 titoli individuali a bassa
-volatilità al posto di un ETF azionario (carattere fiscale "redditi diversi"
-in Italia). Ribilanciamento settimanale (decisione venerdì, esecuzione
+SPY / IEF / GLD / BTC-USD, con un basket di 15 titoli individuali a basso
+beta al posto di un ETF azionario (carattere fiscale "redditi diversi"
+in Italia). Ribilanciamento mensile (decisione ultimo venerdì, esecuzione
 lunedì), notifiche Telegram, nessuno stop-loss per singola posizione —
 validato: ogni meccanismo di stop testato peggiora Sharpe e/o MaxDD sotto
 esecuzione settimanale realistica. Motore a simulazione automatica: calcola
@@ -43,7 +44,7 @@ Questo README è solo un orientamento rapido.
 ┌───────────┐   ┌───────────┐ ┌───────────┐ ┌───────────┐  ┌───────────┐
 │ Azionario │   │   Bond    │ │    Oro    │ │  Crypto   │  │   Cash    │
 │ 15 titoli │   │    IEF    │ │    GLD    │ │  BTC-USD  │  │  residuo  │
-│ bassa vol.│   │           │ │           │ │           │  │           │
+│ low-beta  │   │           │ │           │ │           │  │           │
 │(rot. trim)│   │           │ │           │ │           │  │           │
 └───────────┘   └───────────┘ └───────────┘ └───────────┘  └───────────┘
 ```
@@ -54,7 +55,8 @@ Questo README è solo un orientamento rapido.
 AVWS): NTSG (equity core a leva) · AVWS (small cap value, solo Completa) ·
 DBMFE (managed futures / crisis alpha) · PPFB (oro fisico) · WBTC (Bitcoin).
 Deposito PAC diretto all'asset più sottopesato; trim solo se un asset
-supera la propria banda di tolleranza (13.13% per PPFB/WBTC, trim trimestrale a +75%).
+supera la propria banda di tolleranza (1,75 volte il target: 13,125% per PPFB e WBTC, a fine trimestre).
+Pesi: NTSG 45%, AVWS 15%, DBMFE 25%, PPFB 7,5%, WBTC 7,5%.
 
 ---
 

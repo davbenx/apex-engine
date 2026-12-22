@@ -128,6 +128,13 @@ def load_weekly_macro(ticker: str) -> pd.Series:
 DELISTED_MAP_FILE = REPO_ROOT / "validation_suite" / "pointintime_data" / "delisted_proxy_map.json"
 _DELISTED_MAP = None
 
+# Sigle cambiate ma STESSA societa' (la serie del successore e' la sua storia).
+# Per tutte le altre acquisizioni la mappa indica l'acquirente: usarne i prezzi
+# significava comprare AMD al posto di Xilinx, o JPMorgan al posto della fallita
+# First Republic. Quei titoli hanno ora i prezzi veri (fonti in
+# APEX_V2_SPEC.md §26) oppure restano senza dati.
+SAME_COMPANY = {"ABC", "ACE", "ANTM", "DISCA", "DISCK", "DPS", "KRFT", "MYL", "PKI", "WLTW"}
+
 
 def load_weekly_sp500(ticker: str) -> pd.Series:
     global _DELISTED_MAP
@@ -142,7 +149,7 @@ def load_weekly_sp500(ticker: str) -> pd.Series:
         except Exception:
             _DELISTED_MAP = {}
 
-    if _DELISTED_MAP and ticker in _DELISTED_MAP:
+    if _DELISTED_MAP and ticker in SAME_COMPANY and ticker in _DELISTED_MAP:
         succ = _DELISTED_MAP[ticker].get("successor")
         if succ:
             succ_path = DATA_DIR / f"sp500_{succ.replace('-', '_').replace('.', '_')}_weekly.csv"

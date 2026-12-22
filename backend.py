@@ -23,10 +23,6 @@ from apex_v2_engine import (
     compute_v2_macro_signal, select_low_beta_basket, is_quarter_end_month,
     V2_CLASS_TICKER, V2_EQUITY_TOP_N,
 )
-from crypto_frontier_venture_engine import (
-    fetch_kraken_futures_top_universe,
-    evaluate_daily_crypto_frontier,
-)
 
 # ==============================================================================
 # CONFIGURATION & CONSTANTS
@@ -39,7 +35,9 @@ PORTFOLIO_FILE = 'portfolio.json'
 EQUITY_FILE = 'equity.json'
 
 # Benchmarks (solo per display/FX — il segnale di timing usa V2_CLASS_TICKER)
-DISPLAY_TICKERS = ['EURUSD=X']
+# XEON.DE = ETF monetario in euro (tasso €STR): e' il rendimento reale della liquidita' di un italiano.
+CASH_TICKER = 'XEON.DE'
+DISPLAY_TICKERS = ['EURUSD=X', CASH_TICKER]
 
 USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
 MAX_WORKERS_DEFAULT = 3
@@ -271,6 +269,7 @@ def fetch_yahoo_history(ticker, period='2y', interval='1d'):
                 'High': quote['high'],
                 'Low': quote['low'],
                 'Close': quote['close'],
+                'AdjClose': (result['indicators'].get('adjclose') or [{}])[0].get('adjclose') or quote['close'],
                 'Volume': vol
             }, index=timestamps).ffill().dropna()
             return ticker, df
@@ -376,6 +375,51 @@ def latest_prices(data_dict):
     return {sym: float(df['Close'].iloc[-1]) for sym, df in data_dict.items() if not df.empty}
 
 
+def completed_weeks(df, effective_dt):
+    """Dati per il SEGNALE: fino all'ultimo venerdi' concluso e con i dividendi reinvestiti.
+
+    Il backtest decide solo su settimane complete e su serie total return; il live usava
+    anche la settimana a meta' e i prezzi senza dividendi, quindi un segnale diverso
+    (oltre 5 punti di peso in 58 mesi su 131). I prezzi degli ORDINI restano quelli veri."""
+    if df is None or df.empty:
+        return df
+    friday = (effective_dt - datetime.timedelta(days=(effective_dt.weekday() - 4) % 7)).date()
+    out = df[df.index.date <= friday].copy()
+    if "AdjClose" in out.columns:
+        out["Close"] = out["AdjClose"]
+    return out
+
+
+def dividend_factors(data_dict, since_date):
+    """{ticker: 1 + dividendi incassati dopo since_date}, dal rapporto tra prezzo rettificato e prezzo."""
+    factors = {}
+    for sym, df in data_dict.items():
+        if since_date is None or df.empty or "AdjClose" not in df.columns:
+            continue
+        before = df[df.index.strftime("%Y-%m-%d") <= since_date]
+        if before.empty:
+            continue
+        start, end = before.iloc[-1], df.iloc[-1]
+        if start["Close"] > 0 and start["AdjClose"] > 0:
+            factors[sym] = float((end["AdjClose"] / end["Close"]) / (start["AdjClose"] / start["Close"]))
+    return factors
+
+
+def cash_return_usd(pf, b_data):
+    """Rendimento, espresso in dollari, della liquidita' tenuta in euro dall'ultima valorizzazione.
+
+    pf["cash_mark"] ricorda gli ultimi prezzi usati; alla prima esecuzione rende zero."""
+    xeon, fx = b_data.get(CASH_TICKER), b_data.get("EURUSD=X")
+    if xeon is None or fx is None or xeon.empty or fx.empty:
+        return 0.0
+    now = {"cash_etf": float(xeon["AdjClose"].iloc[-1]), "eur_usd": float(fx["Close"].iloc[-1])}
+    prev = pf.get("cash_mark")
+    pf["cash_mark"] = now
+    if not prev:
+        return 0.0
+    return (now["cash_etf"] * now["eur_usd"]) / (prev["cash_etf"] * prev["eur_usd"]) - 1.0
+
+
 def update_macro_regimes(allocations, old_data, today_str):
     """Tracks regime transition dates and detects trigger events for notifications."""
     macro_dates = {}
@@ -401,12 +445,16 @@ def update_macro_regimes(allocations, old_data, today_str):
 # ==============================================================================
 # EQUITY CURVE & PORTFOLIO TRACKING
 # ==============================================================================
-def mark_to_market_and_compound_nav(pf, prices_by_ticker):
+def mark_to_market_and_compound_nav(pf, prices_by_ticker, dividends=None, cash_return=0.0):
     """
     Fa crescere pf["nav_usd"] in modo COMPOSTO: nav_oggi = nav_ieri * (1 + rendimento
     pesato del giorno sulle posizioni gia' aperte). Va chiamata PRIMA che
     update_portfolio chiuda/riapra posizioni (usa il "current_price" di ieri come base
     del rendimento), cosi' la rotazione stessa non altera il NAV (a parte i costi).
+
+    dividends ({ticker: fattore}, vedi dividend_factors) e cash_return (vedi
+    cash_return_usd) aggiungono dividendi e interessi sulla quota non investita: il
+    backtest li contava, il live no.
 
     Sostituisce un bug: la vecchia update_equity_curve ricalcolava il NAV da zero ogni
     notte come "capitale iniziale + somma di tutto il P&L storico usando il capitale
@@ -421,14 +469,15 @@ def mark_to_market_and_compound_nav(pf, prices_by_ticker):
         hist = eq.get("history", [])
         nav_usd = hist[-1]["value"] if hist else INITIAL_CAPITAL
 
-    daily_return = 0.0
+    invested = sum(p.get("weight", 0.0) for p in pf.get("open_positions", {}).values())
+    daily_return = max(0.0, 1.0 - invested) * cash_return
     price_ratios = {}
     for ticker, pos in pf.get("open_positions", {}).items():
         sym = ticker + "-USD" if pos.get("is_crypto") else ticker
         old_price = pos.get("current_price", pos.get("entry_price", 0.0))
         new_price = prices_by_ticker.get(sym, prices_by_ticker.get(ticker))
         if new_price is not None and old_price and old_price > 0:
-            ratio = new_price / old_price
+            ratio = new_price / old_price * (dividends or {}).get(sym, 1.0)
             price_ratios[ticker] = ratio
             daily_return += pos.get("weight", 0.0) * (ratio - 1.0)
             pos["current_price"] = new_price
@@ -450,9 +499,13 @@ def mark_to_market_and_compound_nav(pf, prices_by_ticker):
     return nav_usd
 
 
-def update_equity_curve(nav_usd, today_str):
+def update_equity_curve(nav_usd, today_str, eurusd=None):
     """Registra pf["nav_usd"] (gia' composto da mark_to_market_and_compound_nav) nella
-    curva OHLC giornaliera. Non ricalcola piu' il NAV da trade_history — vedi sopra."""
+    curva OHLC giornaliera. Non ricalcola piu' il NAV da trade_history — vedi sopra.
+
+    eurusd: ultimo cambio EUR/USD, salvato nella voce di oggi: la dashboard mostra la
+    curva in euro. Le voci precedenti a questa modifica restano senza cambio, perche'
+    allora la liquidita' era contata in dollari (vedi apex_live_eur_2026.csv)."""
     current_portfolio_value = round(nav_usd, 2)
     eq_data = load_json_safe(EQUITY_FILE, default={"history": []})
     history = eq_data.setdefault("history", [])
@@ -493,6 +546,9 @@ def update_equity_curve(nav_usd, today_str):
                 "value": current_portfolio_value,
                 "live": True
             })
+
+    if eurusd:
+        history[-1]["eur_usd"] = round(float(eurusd), 5)
 
     save_json_atomic(EQUITY_FILE, eq_data)
     print(f"[+] Equity Curve Reale aggiornata: {current_portfolio_value:,.2f}")
@@ -885,19 +941,8 @@ def send_telegram_alert(data_dict, action_log, is_rotation_now=None, pending_ord
                 msg += "\n"
 
             if has_struct_orders:
-                all_o = struct.get("sells", []) + struct.get("buys", [])
-                has_tradfi = any(not o.get("is_crypto") for o in all_o)
-                has_crypto = any(o.get("is_crypto") for o in all_o)
-
-                if has_tradfi and has_crypto:
-                    msg += "*ORDINI OPERATIVI (AZIONI & CRYPTO)*\n"
-                    msg += "Azioni: Esecuzione Lunedì (15:30 CET) | Crypto: Esecuzione Immediata (24/7)\n\n"
-                elif has_tradfi:
-                    msg += "*ORDINI OPERATIVI PER LUNEDÌ*\n"
-                    msg += "Esecuzione: Apertura mercati USA (15:30 CET)\n\n"
-                else:
-                    msg += "*ORDINI OPERATIVI CRYPTO FRONTIER*\n"
-                    msg += "Esecuzione: Immediata (Mercati Crypto 24/7)\n\n"
+                msg += "*ORDINI OPERATIVI PER LUNEDÌ*\n"
+                msg += "Azioni: apertura USA (15:30 CET). Oro (ETC), Bitcoin (ETP) e obbligazioni (ETF): Borsa Italiana o Xetra.\n\n"
 
                 if struct.get("sells"):
                     msg += "*1. VENDITE*\n"
@@ -1030,7 +1075,7 @@ def main():
     # ritardo oltre mezzanotte UTC). now_dt/today_str restano quelli reali per
     # tutto il resto (datazione trade, equity curve, timestamp mostrato).
     effective_dt = compute_effective_run_dt(now_dt)
-    print("=== AVVIO APEX ENGINE v2 (Timing Multi-Asset + Basket Azionario Low-Vol) ===")
+    print("=== AVVIO APEX ENGINE v2 (Timing Multi-Asset + Basket Azionario a Basso Beta) ===")
     print("    Vedi APEX_V2_SPEC.md per la specifica completa.")
 
     pf_check = load_json_safe(PORTFOLIO_FILE, default={"open_positions": {}, "trade_history": []})
@@ -1082,15 +1127,17 @@ def main():
     output['eur_usd'] = round(float(b_data['EURUSD=X']['Close'].iloc[-1]), 4) if b_data.get('EURUSD=X') is not None and not b_data['EURUSD=X'].empty else 1.0850
     output["macro"] = {t: {"price": float(b_data[t]['Close'].iloc[-1])} for t in V2_CLASS_TICKER.values() if t in b_data and not b_data[t].empty}
 
-    # Calcolo live del segnale macro con pesatura Kelly (§8.30)
-    live_allocations, live_hysteresis, live_debug = compute_v2_macro_signal(b_data, prev_hysteresis)
-    output["allocations"] = live_allocations
-    output["v2_state"]["hysteresis"] = live_hysteresis
-    output["v2_state"]["signal_debug"] = live_debug
+    # Segnale sull'ultima settimana conclusa: identico al backtest. E' solo informativo
+    # ("signal_allocations"); i pesi in vigore ("allocations") cambiano esclusivamente
+    # quando si esegue la decisione mensile. Prima cambiavano ogni giorno: l'11/11/2026 il
+    # live e' uscito da Bitcoin a meta' mese, cosa che il backtest non farebbe mai.
+    # Rieseguire nella stessa settimana non cambia nulla (l'isteresi e' idempotente).
+    signal_data = {t: completed_weeks(b_data.get(t), effective_dt) for t in V2_CLASS_TICKER.values()}
+    signal_allocations, signal_hysteresis, signal_debug = compute_v2_macro_signal(signal_data, prev_hysteresis)
+    output["signal_allocations"] = signal_allocations
+    output["v2_state"]["hysteresis"] = signal_hysteresis
+    output["v2_state"]["signal_debug"] = signal_debug
     output["v2_state"]["kelly_migrated"] = True
-    macro_dates, macro_events = update_macro_regimes(live_allocations, old_data, today_str)
-    output["macro_dates"] = macro_dates
-    output["macro_events"] = macro_events
 
     spy_df = b_data.get("SPY")
     latest_market_date_str = spy_df.index[-1].strftime("%Y-%m-%d") if spy_df is not None and not spy_df.empty else None
@@ -1109,7 +1156,7 @@ def main():
     # stessa separazione i / i+1 usata nei backtest validati.
     pending_orders_struct = None
     if deciding_new:
-        allocations_new, new_hysteresis, debug = compute_v2_macro_signal(b_data, prev_hysteresis)
+        allocations_new = signal_allocations
         print(f"    Decisione calcolata: {allocations_new} — in attesa della prossima barra di mercato per l'esecuzione.")
 
         if allocations_new.get("Equities", 0) > 0:
@@ -1119,7 +1166,8 @@ def main():
                 eq_ticks = list(set(get_sp500_tickers() + held_eq))
                 eq_data = fetch_bulk_parallel(eq_ticks, max_workers=MAX_WORKERS_DEFAULT)
                 sector_of = fetch_sector_map(list(eq_data.keys()), max_workers=MAX_WORKERS_DEFAULT)
-                new_basket = select_low_beta_basket(eq_data, spy_df, top_n=V2_EQUITY_TOP_N, prev_tickers=set(held_eq), sector_of=sector_of)
+                selection_data = {t: completed_weeks(df, effective_dt) for t, df in eq_data.items()}
+                new_basket = select_low_beta_basket(selection_data, signal_data["SPY"], top_n=V2_EQUITY_TOP_N, prev_tickers=set(held_eq), sector_of=sector_of)
             else:
                 print("[2/4] Nessuna rotazione trimestrale in questa decisione: mantengo il basket azionario attuale.")
                 new_basket = prev_basket
@@ -1134,8 +1182,6 @@ def main():
 
         new_pending = {
             "allocations": allocations_new,
-            "hysteresis": new_hysteresis,
-            "signal_debug": debug,
             "basket": new_basket,
             "decided_date": today_str,
             "decided_month": current_month_str,
@@ -1167,8 +1213,6 @@ def main():
         output["allocations"] = allocations
         output["macro_dates"] = macro_dates
         output["macro_events"] = macro_events
-        output["v2_state"]["hysteresis"] = prev_pending["hysteresis"]
-        output["v2_state"]["signal_debug"] = prev_pending["signal_debug"]
         if basket != prev_basket:
             output["v2_state"]["basket_quarter"] = prev_pending.get("decided_month")
     else:
@@ -1179,89 +1223,30 @@ def main():
     output["v2_state"]["basket"] = basket
     output["top20"] = basket  # compatibilita' di schema con la dashboard esistente
 
-    # 3. Crypto: Crypto Frontier Venture Engine su Universo Kraken Futures
-    print("[3/4] Valutazione Strategia Crypto Frontier Venture...")
-    crypto_alloc_pct = allocations.get("Crypto", 0.0)
-    kraken_universe = fetch_kraken_futures_top_universe(25)
-
-    current_crypto_held = [k for k, v in pf.get("open_positions", {}).items() if v.get("is_crypto")]
-    crypto_bases = list(set(["BTC"] + kraken_universe + current_crypto_held))
-    crypto_tickers = [f"{b}-USD" for b in crypto_bases]
-    crypto_data = download_universe_batch(crypto_tickers, max_workers=MAX_WORKERS_CRYPTO, desc="Cryptovalute Kraken", period="1y")
-    if "BTC-USD" in b_data and ("BTC-USD" not in crypto_data or crypto_data["BTC-USD"].empty):
-        crypto_data["BTC-USD"] = b_data["BTC-USD"]
-
-    prices_by_ticker = {}
-    prices_by_ticker.update(latest_prices(b_data))
-    prices_by_ticker.update(latest_prices(eq_data))
-    prices_by_ticker.update(latest_prices(crypto_data))
-    for sym, df in crypto_data.items():
-        if not df.empty:
-            base = sym.replace("-USD", "")
-            prices_by_ticker[base] = float(df["Close"].iloc[-1])
-
-    # Mark-to-market e capitalizzazione composta del NAV quotidiano (step 1/2 di accounting)
-    # DEVE essere eseguito PRIMA che le posizioni vengano aggiornate da crypto_eval o da rotazioni
-    nav_usd = mark_to_market_and_compound_nav(pf, prices_by_ticker)
-
-    crypto_eval = evaluate_daily_crypto_frontier(
-        open_positions=pf.get("open_positions", {}),
-        crypto_alloc_pct=crypto_alloc_pct,
-        crypto_dfs=crypto_data,
-        today_str=today_str,
-        kraken_universe=kraken_universe
-    )
+    # 3. Valorizzazione: prezzi, dividendi e interessi. Lo slot Crypto e' solo Bitcoin
+    # (tramite ETP): il motore altcoin e' stato tolto, vedi APEX_V2_SPEC.md §26.
+    print("[3/4] Valorizzazione del Portafoglio...")
+    prices_by_ticker = {**latest_prices(b_data), **latest_prices(eq_data)}
+    dividends = dividend_factors({**b_data, **eq_data}, pf.get("last_mark_date"))
+    nav_usd = mark_to_market_and_compound_nav(pf, prices_by_ticker, dividends, cash_return_usd(pf, b_data))
+    pf["last_mark_date"] = latest_market_date_str or pf.get("last_mark_date")
 
     output["crypto_top"] = [
-        {
-            "Ticker": tkr.replace("-USD", ""),
-            "Prezzo ($)": round(float(pos.get("current_price", 0.0)), 2),
-            "Stop Loss ($)": round(float(pos.get("stop_loss", 0.0)), 2) if pos.get("stop_loss", 0.0) > 0 else 0.0
-        }
-        for tkr, pos in crypto_eval["updated_positions"].items()
-        if pos.get("is_crypto") or tkr == "BTC"
+        {"Ticker": tkr, "Prezzo ($)": round(float(pos.get("current_price", 0.0)), 2)}
+        for tkr, pos in pf.get("open_positions", {}).items() if pos.get("is_crypto")
     ]
 
-    if crypto_eval.get("closed_trades"):
-        pf.setdefault("trade_history", []).extend(crypto_eval["closed_trades"])
-
-    pf["open_positions"] = crypto_eval["updated_positions"]
-
-    # Calcola ordini pendenti se oggi è giorno di decisione
-    pending_orders_struct = None
     if deciding_new:
         pending_orders_struct = compute_rebalance_orders_structured(
-            pf.get("open_positions", {}),
-            allocations_new,
-            new_basket,
-            prices_by_ticker,
-            target_crypto_positions=crypto_eval["updated_positions"]
-        )
-        for o in crypto_eval.get("sells", []):
-            if not any(x.get("ticker") == o["ticker"] for x in pending_orders_struct["sells"]):
-                pending_orders_struct["sells"].append(o)
-        for o in crypto_eval.get("buys", []):
-            if not any(x.get("ticker") == o["ticker"] for x in pending_orders_struct["buys"]):
-                pending_orders_struct["buys"].append(o)
-        pending_orders_struct["orders"] = pending_orders_struct["sells"] + pending_orders_struct["buys"]
-        pending_orders_struct["action_log"] = crypto_eval["action_log"] + pending_orders_struct["action_log"]
-
-        if new_pending:
-            new_pending["orders"] = pending_orders_struct["orders"]
-            new_pending["action_log"] = pending_orders_struct["action_log"]
+            pf.get("open_positions", {}), allocations_new, new_basket, prices_by_ticker)
+        new_pending["orders"] = pending_orders_struct["orders"]
+        new_pending["action_log"] = pending_orders_struct["action_log"]
         pf["pending_orders"] = pending_orders_struct["orders"]
         pf["pending_orders_date"] = today_str
         pf["last_action_log"] = pending_orders_struct["action_log"]
         pf["last_action_date"] = today_str
     elif not executing_pending:
-        # Se non è giorno di decisione e non c'è una decisione mensile in attesa di esecuzione,
-        # le eventuali azioni crypto odierne sono già state eseguite e integrate nel modello
-        if crypto_eval.get("action_log"):
-            pf["last_action_log"] = crypto_eval["action_log"]
-            pf["last_action_date"] = today_str
-        else:
-            pf["last_action_log"] = []
-        # Pulisce eventuali ordini pendenti obsoleti/zombie
+        pf["last_action_log"] = []
         if not prev_pending:
             pf["pending_orders"] = []
 
@@ -1277,7 +1262,6 @@ def main():
             basket,
             prices_by_ticker,
             today_str,
-            target_crypto_positions=crypto_eval["updated_positions"]
         )
         pf_after = load_json_safe(PORTFOLIO_FILE, default={"open_positions": {}, "trade_history": []})
         nav_usd = pf_after.get("nav_usd", nav_usd)
@@ -1287,9 +1271,9 @@ def main():
             pf_after["last_action_date"] = today_str
         save_json_atomic(PORTFOLIO_FILE, pf_after)
     else:
-        action_log = (pending_orders_struct["action_log"] if pending_orders_struct else (crypto_eval.get("action_log", [])))
+        action_log = pending_orders_struct["action_log"] if pending_orders_struct else []
 
-    update_equity_curve(nav_usd, today_str)
+    update_equity_curve(nav_usd, today_str, (pf.get("cash_mark") or {}).get("eur_usd"))
 
     # Verbi realmente prodotti nelle righe di action_log da update_portfolio/
     # compute_rebalance_orders_structured (bug corretto: "Ribilanciamento", "Uscito" e

@@ -20,6 +20,41 @@ from typing import Dict, Optional
 import pandas as pd
 
 TAX_RATE_ITALY_FLAT = 0.26  # aliquota unica su redditi di capitale e redditi diversi
+TAX_RATE_GOVT = 0.125       # titoli di Stato italiani / white list (e la quota corrispondente degli ETF)
+GOVT_LOSS_FRACTION = TAX_RATE_GOVT / TAX_RATE_ITALY_FLAT  # le minus sui titoli di Stato valgono il 48,08%
+LOSS_CARRY_YEARS = 4        # una minus si usa nell'anno in cui nasce e nei quattro successivi
+STAMP_DUTY = 0.002          # bollo (o IVAFE) annuo sul controvalore
+US_DIVIDEND_TAX = 1 - 0.85 * (1 - TAX_RATE_ITALY_FLAT)  # 15% USA (W-8BEN) + 26% sul netto frontiera = 37,1%
+
+TAX_TYPES = ("REDDITO_CAPITALE", "REDDITO_DIVERSO", "TITOLI_STATO")
+
+
+def _settle(gains: Dict[str, float], tax_types: Dict[str, str], pool: Dict[int, float], year: int) -> float:
+    """Imposta su un insieme di vendite simultanee; aggiorna lo zainetto `pool` (anno -> minus residue).
+
+    Regola italiana (regime amministrato):
+      - plus di ETF/fondi = redditi di CAPITALE: tassate sempre per intero, mai compensabili;
+      - minus di ETF/fondi = redditi DIVERSI: entrano nello zainetto come quelle di azioni/ETC/ETP;
+      - plus di azioni/ETC/ETP = redditi DIVERSI: si compensano con lo zainetto, prima le minus piu' vecchie.
+    """
+    for y in [y for y in pool if y < year - LOSS_CARRY_YEARS]:
+        del pool[y]
+    tax, losses, offsettable = 0.0, 0.0, 0.0
+    for k, gain in gains.items():
+        govt = tax_types[k] == "TITOLI_STATO"
+        if gain < 0:
+            losses += -gain * (GOVT_LOSS_FRACTION if govt else 1.0)
+        elif tax_types[k] == "REDDITO_DIVERSO":
+            offsettable += gain
+        else:
+            tax += gain * (TAX_RATE_GOVT if govt else TAX_RATE_ITALY_FLAT)
+    if losses > 0:
+        pool[year] = pool.get(year, 0.0) + losses
+    for y in sorted(pool):
+        used = min(pool[y], offsettable)
+        pool[y] -= used
+        offsettable -= used
+    return tax + offsettable * TAX_RATE_ITALY_FLAT
 
 
 def apply_italian_tax(
@@ -29,6 +64,9 @@ def apply_italian_tax(
     rebalance_every: Optional[int] = 1,
     rebalance_threshold: Optional[float] = None,
     return_final_state: bool = False,
+    stamp_duty: float = 0.0,
+    dividend_yield: Optional[Dict[str, float]] = None,
+    internal_turnover: Optional[Dict[str, pd.Series]] = None,
 ):
     """
     target_weights puo' essere un dict a pesi FISSI oppure un pd.DataFrame con
@@ -63,15 +101,22 @@ def apply_italian_tax(
     si combinano, sono due policy alternative. None (default) mantiene il
     comportamento a calendario invariato per tutti i chiamanti esistenti.
 
-    tax_types[asset] deve essere "REDDITO_CAPITALE" (minusvalenze perse, non
-    compensabili — ETF/fondi) o "REDDITO_DIVERSO" (minusvalenze compensabili
-    con plusvalenze successive dello stesso pool — titoli/ETC/ETP/crypto).
+    tax_types[asset]: "REDDITO_CAPITALE" (ETF/fondi), "REDDITO_DIVERSO"
+    (azioni/ETC/ETP) o "TITOLI_STATO" (12,5%). Regole in _settle().
+    CORREZIONE (22/12/2026): fino a questa data le minus degli ETF erano
+    considerate perse e lo zainetto non scadeva mai. In realta' le minus degli
+    ETF entrano nello zainetto (compensano azioni/ETC/ETP, non altri ETF) e
+    scadono dopo quattro anni. La scadenza richiede un DatetimeIndex; senza
+    date tutte le minus restano utilizzabili.
 
-    Semplificazione dichiarata: costo medio ponderato (PMC) senza il limite
-    FIFO a 4 anni sul riporto minusvalenze (verificato altrove nel progetto
-    che quel limite quasi mai vincola su un orizzonte di questa lunghezza) e
-    senza costi di transazione (separati dalla tassazione, non modellati qui
-    per isolare l'effetto fiscale).
+    stamp_duty: bollo/IVAFE annuo (STAMP_DUTY = 0,2%), prelevato pro rata.
+    dividend_yield: {asset: rendimento da dividendi annuo} gia' compreso nei
+    rendimenti, tassato alla fonte con US_DIVIDEND_TAX.
+    internal_turnover: {asset: serie con la quota venduta e ricomprata DENTRO
+    la classe in ogni periodo} — es. la rotazione trimestrale dei 15 titoli,
+    che realizza plusvalenze anche a peso di classe invariato.
+    I tre parametri valgono zero di default: i costi di transazione restano
+    fuori da questa funzione. Costo medio ponderato (PMC).
 
     Ritorna la serie dei rendimenti periodici NETTI di tassazione — oppure,
     se return_final_state=True, la tupla (serie, final_state) dove
@@ -98,21 +143,28 @@ def apply_italian_tax(
     is_dynamic = isinstance(target_weights, pd.DataFrame)
     first_weights = target_weights.iloc[0].to_dict() if is_dynamic else target_weights
     keys = list(first_weights.keys())
-    missing_tax_types = [k for k in keys if k not in tax_types]
+    missing_tax_types = [k for k in keys if tax_types.get(k) not in TAX_TYPES]
     if missing_tax_types:
         raise ValueError(
             f"tax_types manca la chiave per {missing_tax_types}: ogni asset in target_weights "
-            f"deve avere un tax_type ('REDDITO_CAPITALE' o 'REDDITO_DIVERSO'), altrimenti la "
+            f"deve avere un tax_type ('REDDITO_CAPITALE', 'REDDITO_DIVERSO' o 'TITOLI_STATO'), altrimenti la "
             f"funzione fallirebbe a meta' simulazione al primo ribilanciamento che lo tocca."
         )
     nav = 1.0  # capitale proprio — MAI ricavato sommando i valori nozionali delle posizioni
     value = {k: first_weights[k] * nav for k in keys}  # valori nozionali, la somma puo' superare nav (leva)
     cost_basis = dict(value)
-    loss_pool_diverso = 0.0  # minusvalenze REDDITO_DIVERSO non ancora compensate
+    loss_pool: Dict[int, float] = {}  # zainetto fiscale: anno di realizzo -> minus residue
+    has_dates = isinstance(sleeve_returns.index, pd.DatetimeIndex)
+    periods_per_year = 1.0
+    if has_dates and len(sleeve_returns) > 1:
+        periods_per_year = (len(sleeve_returns) - 1) / max((sleeve_returns.index[-1] - sleeve_returns.index[0]).days / 365.25, 1e-9)
+    elif stamp_duty or dividend_yield:
+        raise ValueError("stamp_duty e dividend_yield richiedono un DatetimeIndex di almeno due periodi")
 
     net_returns = []
     ruined = False  # NAV azzerato (es. sleeve a leva a -100%): il fondo resta a zero, non risorge
-    for i, (_, row) in enumerate(sleeve_returns.iterrows()):
+    for i, (when, row) in enumerate(sleeve_returns.iterrows()):
+        year = when.year if has_dates else 0
         target_weights_t = target_weights.iloc[i].to_dict() if is_dynamic else target_weights
 
         if ruined:
@@ -168,6 +220,18 @@ def apply_italian_tax(
         else:
             should_rebalance = rebalance_every is not None and (i + 1) % rebalance_every == 0
         tax_due = 0.0
+        for k, y in (dividend_yield or {}).items():
+            paid = max(0.0, value[k]) * y / periods_per_year
+            tax_due += paid * US_DIVIDEND_TAX
+            cost_basis[k] += paid  # dividendo reinvestito: gia' tassato, alza il costo fiscale
+        tax_due += nav_after_market * stamp_duty / periods_per_year
+        gains: Dict[str, float] = {}
+        for k, turnover in (internal_turnover or {}).items():
+            f = float(turnover.iloc[i])
+            if f > 0:
+                realized = f * (value[k] - cost_basis[k])
+                gains[k] = realized
+                cost_basis[k] += realized
         if should_rebalance:
             for k in keys:
                 target_val = target_weights_t.get(k, 0.0) * nav_after_market
@@ -175,24 +239,13 @@ def apply_italian_tax(
                 if delta < 0:
                     sold_fraction = min(1.0, (-delta) / value[k]) if value[k] > 1e-12 else 0.0
                     cost_sold = cost_basis[k] * sold_fraction
-                    proceeds_sold = value[k] * sold_fraction
-                    gain = proceeds_sold - cost_sold
-                    tax_type = tax_types[k]
-                    if tax_type == "REDDITO_CAPITALE":
-                        if gain > 0:
-                            tax_due += gain * TAX_RATE_ITALY_FLAT
-                        # minusvalenza REDDITO_CAPITALE: persa, non compensabile
-                    else:  # REDDITO_DIVERSO
-                        if gain > 0:
-                            offset = min(gain, loss_pool_diverso)
-                            loss_pool_diverso -= offset
-                            tax_due += (gain - offset) * TAX_RATE_ITALY_FLAT
-                        else:
-                            loss_pool_diverso += -gain
+                    gains[k] = gains.get(k, 0.0) + value[k] * sold_fraction - cost_sold
                     cost_basis[k] -= cost_sold
                 else:
                     cost_basis[k] += delta  # acquisto: aggiorna il costo base (media ponderata, PMC)
                 value[k] = target_val
+        if gains:
+            tax_due += _settle(gains, tax_types, loss_pool, year)
 
         nav_after_tax = nav_after_market - tax_due
         # la tassa riduce il capitale proprio: scala tutte le posizioni proporzionalmente
@@ -208,7 +261,7 @@ def apply_italian_tax(
 
     net_series = pd.Series(net_returns, index=sleeve_returns.index)
     if return_final_state:
-        return net_series, {"value": value, "cost_basis": cost_basis, "loss_pool_diverso": loss_pool_diverso, "nav": nav}
+        return net_series, {"value": value, "cost_basis": cost_basis, "loss_pool_diverso": sum(loss_pool.values()), "nav": nav}
     return net_series
 
 
@@ -234,17 +287,6 @@ def liquidation_tax_adjusted_nav(final_state: Dict, tax_types: Dict[str, str]) -
     # NAV di partenza dallo stato tracciato (mai la somma dei valori nozionali: con leva
     # quella somma supera il NAV per costruzione — stesso principio gia' documentato in
     # apply_italian_tax, l'errore di scala che aveva causato il bug del CAGR >10.000%).
-    tax_due = 0.0
-    diverso_gain_total = 0.0
-    for k in value:
-        gain = value[k] - cost_basis[k]
-        if tax_types[k] == "REDDITO_CAPITALE":
-            if gain > 0:
-                tax_due += gain * TAX_RATE_ITALY_FLAT
-            # minusvalenza REDDITO_CAPITALE: persa, non compensabile (come nel ciclo principale)
-        else:
-            diverso_gain_total += gain
-    if diverso_gain_total > 0:
-        offset = min(diverso_gain_total, loss_pool)
-        tax_due += (diverso_gain_total - offset) * TAX_RATE_ITALY_FLAT
-    return final_state["nav"] - tax_due
+    pool = {0: loss_pool} if loss_pool > 0 else {}
+    gains = {k: value[k] - cost_basis[k] for k in value}
+    return final_state["nav"] - _settle(gains, tax_types, pool, 0)

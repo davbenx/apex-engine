@@ -17,7 +17,8 @@ possibile usando i migliori proxy") rispetto alla prima versione di questo
 script (che si fermava a 2014-11, la finestra del file originale):
 - **Equities**: VFINX (Vanguard 500 Index Fund, total return con dividendi,
   storico dal 1986-09) raccordato con SPY dal 1993-01 (inception reale ETF).
-- **Bonds**: VUSTX (Vanguard Long-Term Treasury, total return, dal 1986-09)
+- **Bonds**: IEF_proxy = 0,93 VFITX + 0,18 VUSTX (stima su IEF 2002-2026, corr. 0,976;
+  prima del 1991-11, senza VFITX, 56% VUSTX + 44% T-Bill), dal 1986-09
   raccordato con IEF dal 2002-08. Duration diversa (VUSTX ~lunga, IEF 7-10y)
   — approssimazione dichiarata, non lo stesso profilo di tasso esatto.
 - **Gold**: GC=F (futures oro COMEX continuo, dal 2000-08) raccordato con GLD
@@ -57,6 +58,12 @@ portfolio_manager.load_combined_monthly_history): questo script continua a
 produrre ANCHE la serie netta (usata per le cifre "netto stimato" secondarie
 mostrate accanto al lordo), ma la serie primaria/di riferimento resta la
 GROSS.
+
+CORREZIONI DEL 22/12/2026 (vedi APEX_V2_SPEC.md §26): tolta la fuga di
+informazione sul peso azionario, slot Crypto = solo Bitcoin via ETP dal
+2014-10, serie mensili in EURO, netto con zainetto a 4 anni, bollo, ritenute
+sui dividendi e plusvalenze della rotazione trimestrale. I numeri citati sopra
+e nelle versioni precedenti dei documenti non sono piu' validi.
 """
 
 from __future__ import annotations
@@ -78,7 +85,7 @@ from metrics import (
     cagr as _cagr, sharpe as _sharpe, max_drawdown as _max_drawdown, calmar as _calmar,
     sortino_ratio, ulcer_index,
 )
-from tax_engine import apply_italian_tax as _apply_italian_tax
+from tax_engine import apply_italian_tax as _apply_italian_tax, STAMP_DUTY
 from apex_stocks_vs_etf_backtest import (
     DATA_DIR, load_weekly_sp500, load_pointintime_snapshots,
     eligible_universe_for_year, build_ohlc_like,
@@ -92,11 +99,15 @@ BASKET_SELECTION_FROM_YEAR = 2012  # limite dati point-in-time S&P 500 — vedi 
 # cost_bps_map["Equity"] sotto — unica fonte per evitare la stessa incoerenza segnalata
 # dall'audit qualitativo tra i driver di backtest (concern #2, vedi README).
 BASKET_STOCK_COST_BPS = 0.0010
+BTC_FROM = pd.Timestamp("2014-10-01")  # primo mese in cui BTC era comprabile con dati affidabili (ETP europei dal 2015)
+BTC_ETP_FEE = 0.0025                   # costo annuo dell'ETP
+BASKET_DIVIDEND_YIELD = 0.028             # rendimento da dividendi medio dei 15 titoli low-beta (assunzione)
+EUR_DATA_FILE = Path(__file__).parent / "eur_data" / "cambio_e_liquidita_mensile.csv"
 
 # (proxy_file, real_file, real_start) per classe — raccordo per RENDIMENTO
 SPLICE_SPEC = {
     "SPY": ("VFINX_weekly.csv", "SPY_weekly.csv", "1993-01-29"),
-    "IEF": ("VUSTX_weekly.csv", "IEF_weekly.csv", "2002-08-02"),
+    "IEF": ("IEF_proxy_weekly.csv", "IEF_weekly.csv", "2002-08-02"),
     "GLD": ("GC_F_weekly.csv", "GLD_weekly.csv", "2004-11-19"),
     "BTC-USD": (None, "BTC_USD_weekly.csv", None),
 }
@@ -174,54 +185,16 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
     gld_ret = spliced_return(*SPLICE_SPEC["GLD"])
     btc_ret = spliced_return(*SPLICE_SPEC["BTC-USD"])
 
-    # NOTA: questo blocco falliva silenziosamente (NameError: 'os' non importato al
-    # livello del modulo, corretto) e ricadeva sul fallback BTC-only sotto senza alcun
-    # segnale visibile a chi consuma il CSV risultante — una rigenerazione poteva quindi
-    # sembrare riuscita mentre in realta' escludeva l'intero motore Crypto Frontier
-    # Venture (rotazione altcoin) dall'intera serie storica. Ora fallisce rumorosamente:
-    # se serve rigenerare la cache crypto e non ci si riesce, meglio un errore esplicito
-    # che un numero silenziosamente degradato spacciato per quello vero.
-    crypto_spliced_file = EXT_DATA_DIR / "crypto_venture_weekly_spliced.csv"
-    if not crypto_spliced_file.exists():
-        from crypto_frontier_venture_engine import (
-            CryptoVentureConfig, load_crypto_dataset, precompute_market_matrices, run_crypto_venture_backtest
-        )
-        cache_dir = str(REPO_ROOT / "research" / "crypto_ohlcv_extended_cache")
-        if not os.path.exists(cache_dir):
-            raise FileNotFoundError(
-                f"Cache crypto assente ({cache_dir}) e crypto_venture_weekly_spliced.csv non "
-                f"presente: impossibile rigenerare la sleeve Crypto Frontier Venture. Popolare "
-                f"la cache (vedi validation_suite/comparative_studies/fetch_crypto_verification_cache.py "
-                f"per una cache di verifica reale, con i limiti metodologici dichiarati nel suo README) "
-                f"prima di rilanciare, invece di proseguire silenziosamente su un fallback BTC-only."
-            )
-        dfs = load_crypto_dataset(cache_dir)
-        cfg = CryptoVentureConfig(
-            universe_mode="TOP25", max_slots=7, stop_mode="ATR_CLOSE",
-            atr_multiplier=2.5, time_stop_days=21, freeride_multiplier=2.25,
-            trailing_stop_pct=0.30, slippage_bps=10.0
-        )
-        matrices = precompute_market_matrices(dfs, cfg)
-        res_g = run_crypto_venture_backtest(matrices, cfg, tax_enabled=False)
-        res_n = run_crypto_venture_backtest(matrices, cfg, tax_enabled=True)
-        ret_w_g = res_g["equity_curve"].resample("W-FRI").last().pct_change().dropna()
-        ret_w_n = res_n["equity_curve"].resample("W-FRI").last().pct_change().dropna()
-        s_g = btc_ret.copy()
-        for d, r in ret_w_g.items():
-            s_g.loc[d] = r
-        s_n = btc_ret.copy()
-        for d, r in ret_w_n.items():
-            s_n.loc[d] = r
-        df_cv = pd.DataFrame({"gross": s_g, "net": s_n}).sort_index()
-        df_cv.to_csv(crypto_spliced_file)
-
-    df_cv = pd.read_csv(crypto_spliced_file, index_col=0, parse_dates=True)
-    crypto_ret_gross = df_cv["gross"]
-    crypto_ret_net = df_cv["net"]
+    # Slot Crypto = solo Bitcoin tramite ETP. Il motore altcoin (Crypto Frontier Venture)
+    # sceglieva l'universo con la liquidita' dell'INTERA storia (med_vol.head(25)): con
+    # l'universo noto a ogni data il suo rendimento scende dal 51% al 37% annuo e il
+    # contributo ad Apex sparisce. Vedi APEX_V2_SPEC.md §26.
+    crypto_ret = btc_ret - BTC_ETP_FEE / 52.0
 
     hysteresis_state, prev_basket_tickers, current_basket = None, None, []
     locked_alloc = None
     macro_alloc_history, equity_return_basket, basket_turnover_cost = [], [], []
+    basket_rotation = np.zeros(n)  # quota del paniere venduta e ricomprata: realizza plusvalenze
 
     MIN_HISTORY = 40
     for i, wk in enumerate(weeks):
@@ -244,12 +217,17 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
         if base_weight_per_class is not None:
             signal_kwargs["base_weight_per_class"] = base_weight_per_class
         alloc, hysteresis_state, _debug = compute_v2_macro_signal(b_data, prev_hysteresis_state=hysteresis_state, **signal_kwargs)
+        if wk < BTC_FROM:
+            alloc = {**alloc, "Crypto": 0.0}
         is_month_end = (i + 1 >= n) or (weeks[i + 1].month != wk.month)
         if locked_alloc is None:
             locked_alloc = alloc
         macro_alloc_history.append(dict(locked_alloc))
+        # Peso azionario in vigore QUESTA settimana (deciso a fine mese scorso) e la PROSSIMA.
+        held_equity = locked_alloc.get("Equities", 0.0)
         if is_month_end:
             locked_alloc = alloc
+        next_equity = locked_alloc.get("Equities", 0.0)
 
         def rebuild_basket():
             eligible = eligible_universe_for_year(snapshots, wk.year)
@@ -271,10 +249,15 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
         #    della settimana in cui entra — concern d'audit #2, vedi README). Il
         #    nuovo basket, quando questa settimana lo aggiorna, comincia a rendere
         #    dalla settimana SUCCESSIVA (vedi punto 2 sotto).
-        if alloc.get("Equities", 0) <= 0:
+        #    CORREZIONE (22/12/2026): qui si guardava `alloc`, il segnale calcolato con la
+        #    chiusura di QUESTA settimana, invece del peso gia' in vigore. Il backtest
+        #    azzerava cosi' le azioni proprio nelle settimane di crollo, sapendolo prima.
+        if held_equity <= 0:
             basket_ret = 0.0
-        elif stock_selection_era:
-            basket_ret = float(np.mean([stock_rets[t].loc[wk] for t in current_basket if t in stock_rets and wk in stock_rets[t].index])) if current_basket else 0.0
+        elif stock_selection_era and current_basket:
+            week_rets = [stock_rets[t].loc[wk] for t in current_basket if t in stock_rets and wk in stock_rets[t].index]
+            week_rets = [r for r in week_rets if pd.notna(r)]
+            basket_ret = float(np.mean(week_rets)) if week_rets else 0.0
         else:
             # Prima del 2012: rendimento dell'indice proxy stesso (VFINX/SPY),
             # non della selezione per-titolo — vedi docstring del modulo.
@@ -284,7 +267,7 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
         # 2. ORA si decide il basket per la settimana SUCCESSIVA (la beta usa dati
         #    fino a wk incluso, ma il basket risultante conta solo a partire dal
         #    prossimo rendimento, mai da quello di wk stessa appena registrato sopra).
-        if alloc.get("Equities", 0) <= 0:
+        if next_equity <= 0:
             current_basket = []
             prev_basket_tickers = None
         elif not stock_selection_era:
@@ -307,6 +290,7 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
             new_basket = rebuild_basket()
             n_swapped = len(set(new_basket) - prev_basket_tickers)
             if n_swapped > 0 and len(new_basket) > 0:
+                basket_rotation[i] = n_swapped / len(new_basket)
                 eq_frac_this_week = macro_alloc_history[i]["Equities"] / 100.0
                 basket_turnover_cost[i] = n_swapped * 2 * (eq_frac_this_week / len(new_basket)) * BASKET_STOCK_COST_BPS
             current_basket = new_basket
@@ -320,19 +304,15 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
 
     weights_df = pd.DataFrame({"Equity": alloc_frac("Equities"), "Bonds": alloc_frac("Bonds"),
                                 "Gold": alloc_frac("Gold"), "Crypto": alloc_frac("Crypto")})
-    returns_df_gross = pd.DataFrame({
+    returns_df = pd.DataFrame({
         "Equity": pd.Series(equity_return_basket[valid_from:], index=idx),
         "Bonds": ief_ret.reindex(idx).fillna(0.0),
         "Gold": gld_ret.reindex(idx).fillna(0.0),
-        "Crypto": crypto_ret_gross.reindex(idx).fillna(0.0),
+        "Crypto": crypto_ret.reindex(idx).fillna(0.0),
     })
-    returns_df_net = pd.DataFrame({
-        "Equity": pd.Series(equity_return_basket[valid_from:], index=idx),
-        "Bonds": ief_ret.reindex(idx).fillna(0.0),
-        "Gold": gld_ret.reindex(idx).fillna(0.0),
-        "Crypto": crypto_ret_net.reindex(idx).fillna(0.0),
-    })
-    tax_types = {"Equity": "REDDITO_DIVERSO", "Bonds": "REDDITO_CAPITALE", "Gold": "REDDITO_DIVERSO", "Crypto": "REDDITO_DIVERSO"}
+    # Strumenti comprabili da un residente in Italia: azioni, ETC sull'oro ed ETP su Bitcoin
+    # (redditi diversi, usano lo zainetto) ed ETF UCITS sui Treasury (12,5%).
+    tax_types = {"Equity": "REDDITO_DIVERSO", "Bonds": "TITOLI_STATO", "Gold": "REDDITO_DIVERSO", "Crypto": "REDDITO_DIVERSO"}
 
     # Remunerazione della liquidita' non allocata con il tasso T-Bill 3M reale (US_3M_TBILL_weekly.csv)
     tbill_file = EXT_DATA_DIR / "US_3M_TBILL_weekly.csv"
@@ -348,7 +328,7 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
     # Tassazione white list titoli di stato / liquidita' governativa al 12.5%
     cash_net_contrib = cash_weight * cash_weekly_ret * (1.0 - 0.125)
 
-    port_gross = (returns_df_gross * weights_df).sum(axis=1) + cash_gross_contrib
+    port_gross = (returns_df * weights_df).sum(axis=1) + cash_gross_contrib
     weight_change = weights_df.diff().abs().sum(axis=1).fillna(0.0)
     cost_bps_map = {"Equity": BASKET_STOCK_COST_BPS, "Bonds": 0.0008, "Gold": 0.0010, "Crypto": 0.0010}
     basket_turnover_series = pd.Series(basket_turnover_cost[valid_from:], index=idx)
@@ -358,7 +338,11 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
     # concern #4 dell'audit, invisibile al turnover di classe per costruzione).
     cost_drag = weight_change * np.mean(list(cost_bps_map.values())) + basket_turnover_series
     port_gross_after_costs = port_gross - cost_drag
-    port_net = _apply_italian_tax(returns_df_net, weights_df, tax_types=tax_types) + cash_net_contrib
+    rotation = pd.Series(basket_rotation[valid_from:], index=idx)
+    port_net = _apply_italian_tax(
+        returns_df, weights_df, tax_types=tax_types, stamp_duty=STAMP_DUTY,
+        dividend_yield={"Equity": BASKET_DIVIDEND_YIELD}, internal_turnover={"Equity": rotation},
+    ) + cash_net_contrib
     port_net_after_costs = port_net - cost_drag
 
     if return_components:
@@ -368,7 +352,7 @@ def run_full_backtest(sector_of: dict, kelly_fraction: float | None = None,
         # costoso — weights_df/returns_df/weight_change non dipendono dal
         # coefficiente di costo, solo il passo finale (cost_drag) lo usa.
         return port_gross_after_costs, port_net_after_costs, {
-            "weights_df": weights_df, "returns_df": returns_df_gross, "weight_change": weight_change,
+            "weights_df": weights_df, "returns_df": returns_df, "cash_usd": cash_weekly_ret, "cost_drag": cost_drag, "rotation": rotation, "weight_change": weight_change,
             "port_gross": port_gross, "port_net": port_net, "tax_types": tax_types,
             "cost_bps_map": cost_bps_map, "basket_turnover_series": basket_turnover_series,
         }
@@ -379,74 +363,43 @@ def to_monthly(weekly_ret: pd.Series) -> pd.Series:
     return (1 + weekly_ret).resample("ME").apply(lambda x: x.prod() - 1.0)
 
 
+def to_eur_monthly(parts: dict) -> tuple:
+    """Rendimenti mensili IN EURO, lordi e netti, dai componenti settimanali in dollari.
+
+    CORREZIONE (22/12/2026): la serie Apex era in dollari e veniva sommata a Convex,
+    che e' in euro. Azioni, oro e Bitcoin non sono coperti dal cambio; i Treasury
+    sono in versione coperta EUR; la liquidita' rende il tasso a breve in euro.
+    Dentro il mese i pesi sono costanti (la decisione e' mensile)."""
+    eur = pd.read_csv(EUR_DATA_FILE, index_col=0, parse_dates=True)
+    fx_change, cash_eur = eur["EURUSD"].pct_change(), eur["CASH_EUR"]
+    usd = parts["returns_df"].apply(to_monthly).loc[:SLICE_END]
+    cash_usd = to_monthly(parts["cash_usd"]).reindex(usd.index)
+    r = usd.apply(lambda c: (1 + c) / (1 + fx_change.reindex(usd.index)) - 1)
+    r["Bonds"] = usd["Bonds"] - cash_usd + cash_eur.reindex(usd.index)
+    w = parts["weights_df"].resample("ME").last().reindex(usd.index)
+    cash = (1 - w.sum(axis=1)).clip(lower=0.0) * cash_eur.reindex(usd.index)
+    costs = parts["cost_drag"].resample("ME").sum().reindex(usd.index)
+    rotation = parts["rotation"].resample("ME").max().reindex(usd.index)
+    gross = (r * w).sum(axis=1) + cash - costs
+    net = _apply_italian_tax(
+        r, w, tax_types=parts["tax_types"], stamp_duty=STAMP_DUTY,
+        dividend_yield={"Equity": BASKET_DIVIDEND_YIELD}, internal_turnover={"Equity": rotation},
+    ) + cash * (1 - 0.26) - costs
+    return gross, net
+
+
 def main():
     sector_of = json.load(open(SECTOR_MAP_FILE))
-    print("[*] Backtest completo Apex 4-classi con proxy estesi (VFINX/VUSTX/GC=F dal 1986-2000) + select_low_beta_basket dal 2012...")
-    gross_w, net_w = run_full_backtest(sector_of)
-
-    gross_m = to_monthly(gross_w).loc[:SLICE_END]
-    net_m = to_monthly(net_w).loc[:SLICE_END]
+    print("[*] Backtest Apex 4 classi (senza fuga, Bitcoin via ETP), poi conversione in euro...")
+    _, _, parts = run_full_backtest(sector_of, return_components=True)
+    gross_m, net_m = to_eur_monthly(parts)
     print(f"Serie mensile: {len(gross_m)} mesi, {gross_m.index.min().date()} -> {gross_m.index.max().date()}")
-
-    gross_out = REPO_ROOT / "apex_monthly_returns_extended_gross.csv"
-    net_out = REPO_ROOT / "apex_monthly_returns_extended.csv"
-    gross_m.to_csv(gross_out)
-    net_m.to_csv(net_out)
-    print(f"[*] Salvati: {gross_out.name}, {net_out.name}")
-
-    TEST_START = "2020-09-30"
-    gross_test = gross_m.loc[TEST_START:]
-    net_test = net_m.loc[TEST_START:]
-    print(f"\nPeriodo TEST: {len(gross_test)} mesi, {gross_test.index.min().date()} -> {gross_test.index.max().date()}")
-
-    stats = {
-        "cagr_net": round(_cagr(net_test, 12), 4),
-        "cagr_gross": round(_cagr(gross_test, 12), 4),
-        "volatility": round(float(gross_test.std() * np.sqrt(12)), 4),
-        "sharpe": round(_sharpe(gross_test, periods_per_year=12), 3),
-        "sortino": round(sortino_ratio(gross_test, periods_per_year=12), 3),
-        "max_drawdown": round(_max_drawdown(gross_test), 4),
-        "calmar": round(_calmar(gross_test, 12), 3),
-        "ulcer_index": round(ulcer_index(gross_test), 2),
-        "volatility_netto_stimato": round(float(net_test.std() * np.sqrt(12)), 4),
-        "sharpe_netto_stimato": round(_sharpe(net_test, periods_per_year=12), 3),
-        "sortino_netto_stimato": round(sortino_ratio(net_test, periods_per_year=12), 3),
-        "max_drawdown_netto_stimato": round(_max_drawdown(net_test), 4),
-        "calmar_netto_stimato": round(_calmar(net_test, 12), 3),
-    }
-    print("\nNuove statistiche get_apex_metrics() (periodo TEST, 72 mesi attesi):")
-    for k, v in stats.items():
-        print(f"  {k}: {v}")
-
-    # --- Combinato al mix target REALE (70/30, stesso default target_apex_ratio
-    # di config.json/load_config() e stesso mix "STANDARD 70/30" gia' dichiarato
-    # nel docstring di get_combined_dual_engine_metrics() — bug corretto: questo
-    # blocco usava un 50/50 hardcoded, disallineato da entrambi) con Convex
-    # (INVARIATO — Convex non usa selezione azionaria beta/vol, il basket switch
-    # di Apex non lo tocca) ---
-    TARGET_APEX, TARGET_CONVEX = 0.70, 0.30
-    cx_path = REPO_ROOT / "convex_monthly_returns.csv"
-    if cx_path.exists():
-        cx = pd.read_csv(cx_path, index_col=0, parse_dates=True).iloc[:, 0]
-        common = gross_test.index.intersection(cx.index)
-        combined_gross = TARGET_APEX * gross_test.reindex(common) + TARGET_CONVEX * cx.reindex(common)
-        # cagr_net combinato = media pesata delle stime nette dei due componenti,
-        # stessa convenzione documentata in get_combined_dual_engine_metrics():
-        # Apex usa la sua serie netta reale (tasse italiane modellate), Convex
-        # l'haircut fisso 26% sul CAGR lordo (approssimazione dichiarata, invariata).
-        combined_cagr_net = TARGET_APEX * _cagr(net_test.reindex(common), 12) + TARGET_CONVEX * (_cagr(cx.reindex(common), 12) * (1 - 0.26))
-        print(f"\nCombinato {TARGET_APEX*100:.0f}/{TARGET_CONVEX*100:.0f} Apex(nuovo)/Convex(invariato), {len(common)} mesi comuni:")
-        print(f"  cagr_gross: {round(_cagr(combined_gross, 12), 4)}")
-        print(f"  cagr_net (stima): {round(combined_cagr_net, 4)}")
-        print(f"  volatility: {round(float(combined_gross.std() * np.sqrt(12)), 4)}")
-        print(f"  sharpe: {round(_sharpe(combined_gross, periods_per_year=12), 3)}")
-        print(f"  sortino: {round(sortino_ratio(combined_gross, periods_per_year=12), 3)}")
-        print(f"  max_drawdown: {round(_max_drawdown(combined_gross), 4)}")
-        print(f"  calmar: {round(_calmar(combined_gross, 12), 3)}")
-        print(f"  ulcer_index: {round(ulcer_index(combined_gross), 2)}")
-        print(f"  correlation: {round(float(gross_test.reindex(common).corr(cx.reindex(common))), 3)}")
-    else:
-        print("\n[!] convex_monthly_returns.csv non trovato, salto il ricalcolo del combinato.")
+    gross_m.to_csv(REPO_ROOT / "apex_monthly_returns_extended_gross.csv")
+    net_m.to_csv(REPO_ROOT / "apex_monthly_returns_extended.csv")
+    print("[*] Salvate le serie lorda e netta in euro. Le metriche della dashboard si calcolano da qui.")
+    for label, m in (("lordo", gross_m), ("netto", net_m)):
+        t = m.loc["2020-09-30":]
+        print(f"  {label}, dal 2020-09: CAGR {_cagr(t, 12):.2%}, MaxDD {_max_drawdown(t):.2%}, Calmar {_calmar(t, 12):.2f}")
 
 
 if __name__ == "__main__":

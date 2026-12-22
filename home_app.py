@@ -100,7 +100,7 @@ convex_val_eur = sum(cx_holdings_dict.get(k, 0.0) * _base_prices.get(k, 0.0) for
 _tot = apex_val_eur + convex_val_eur
 _real_apex_ratio = (apex_val_eur / _tot) if _tot > 0 else 0.50
 _real_convex_ratio = (convex_val_eur / _tot) if _tot > 0 else 0.50
-_target_apex = float(cfg.get("target_apex_ratio", 0.70))
+_target_apex = float(cfg.get("target_apex_ratio", 0.0))
 
 _cx_rep = convex_engine.evaluate_convex_stack(
     current_holdings=cx_holdings_dict,
@@ -132,7 +132,7 @@ unified_data = portfolio_manager.compute_unified_portfolio(
 # pagina Apex Engine, che nello stesso istante mostrava correttamente un banner ambra
 # di segnale-non-ancora-riallineato).
 _max_drift_pct_home = portfolio_manager.compute_apex_signal_drift_pct(
-    apex_portfolio.get("open_positions", {}), apex_data.get("allocations")
+    apex_portfolio.get("open_positions", {}), apex_data.get("signal_allocations") or apex_data.get("allocations")
 )
 _apex_aligned = not (apex_portfolio.get("pending_orders")) and _max_drift_pct_home <= portfolio_manager.MID_CYCLE_DRIFT_THRESHOLD_PP
 
@@ -207,7 +207,7 @@ with tab_pf:
                 <div style="font-size:11px; color:{MUTED};">Aggiornato venerdì sera</div>
             </div>
             <div style="font-size:12px; color:{MUTED}; margin-bottom:12px;">
-                Motore attivo dinamico · 15 azioni stabili S&P 500 + Trend su obbligazioni, oro e crypto
+                Motore attivo dinamico · 15 azioni stabili S&P 500 + Trend su obbligazioni, oro e Bitcoin
             </div>
             <div style="display:flex; justify-content:space-between; align-items:baseline; padding:10px 12px; background:rgba(255,247,237,0.02); border:1px solid {BORDER_STRONG}; border-radius:6px; margin-bottom:12px;">
                 <span style="font-size:12px; color:{MUTED};">Quota Reale:</span>
@@ -288,7 +288,7 @@ with tab_pf:
         p_c1, p_c2 = st.columns(2)
         with p_c1:
             cfg_apex_cap = st.number_input("Capitale di Riferimento Apex (€)", min_value=1000.0, value=clamp_for_widget(float(cfg.get("apex_capital_eur", 100000.0)), 1000.0), step=5000.0, format="%.0f")
-            cfg_target_apex = st.slider("Target Allocazione Apex (%)", min_value=10, max_value=90, value=int(clamp_for_widget(cfg.get("target_apex_ratio", 0.70)*100, 10, 90)), step=5) / 100.0
+            cfg_target_apex = st.slider("Target Allocazione Apex (%)", min_value=0, max_value=100, value=int(clamp_for_widget(cfg.get("target_apex_ratio", 0.0)*100, 0, 100)), step=5) / 100.0
         with p_c2:
             cfg_convex_cap = st.number_input("Capitale di Riferimento Convex (€)", min_value=1000.0, value=clamp_for_widget(float(cfg.get("convex_capital_eur", 100000.0)), 1000.0), step=5000.0, format="%.0f")
             # min_value=0.0 (non 50.0): un PAC a zero e' un input legittimo, gia' gestito
@@ -320,23 +320,23 @@ with tab_pf:
 # TAB 2: METRICHE COMBINATE & BACKTEST
 # ==============================================================================
 with tab_perf:
-    _dual = portfolio_manager.get_combined_dual_engine_metrics()
+    _dual = portfolio_manager.get_combined_dual_engine_metrics(_target_apex)
     _dual_mdd_storico = _dual.get("max_drawdown_storico", _dual["max_drawdown"])
 
     st_html(f"""
     <div style="display:flex; gap:24px; flex-wrap:wrap; margin-bottom:16px;">
-        {sub_hero_metric("Crescita Annua Lorda", f"{_dual['cagr_gross']*100:.2f}%", f"Netto stimato: {_dual['cagr_net']*100:.2f}% annuo", POS if _dual['cagr_gross'] >= 0 else NEG, primary=True)}
-        {sub_hero_metric("Indice di Sharpe", f"{_dual['sharpe']:.2f}", "Rendimento rispetto al rischio", POS if _dual['sharpe'] >= 1.0 else None, primary=True)}
-        {sub_hero_metric("Calo Massimo Storico", f"{_dual_mdd_storico*100:.2f}%", "Massima discesa temporanea dal 1987", primary=True)}
+        {sub_hero_metric("Crescita Annua Lorda", f"{_dual['cagr_gross']*100:.2f}%", f"Netto, vendendo tutto: {_dual['cagr_net']*100:.2f}% annuo", POS if _dual['cagr_gross'] >= 0 else NEG, primary=True)}
+        {sub_hero_metric("Indice di Sharpe", f"{_dual['sharpe']:.2f}", "Rendimento oltre la liquidità, rispetto al rischio", POS if _dual['sharpe'] >= 1.0 else None, primary=True)}
+        {sub_hero_metric("Calo Massimo Storico", f"{_dual_mdd_storico*100:.2f}%", f"Massima discesa temporanea dal {_dual['storico_inizio']}", primary=True)}
     </div>
     <div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:24px; padding-top:12px; border-top:1px solid {BORDER};">
         {sub_hero_metric("Volatilità Annua", f"{_dual['volatility']*100:.1f}%", "Oscillazione media annua del capitale")}
         {sub_hero_metric("Indice di Sortino", f"{_dual['sortino']:.2f}", "Protezione ed efficienza sui soli ribassi")}
-        {sub_hero_metric("Correlazione tra Motori", f"{_dual['correlation']:.2f}", "Bassa sincronia: massima diversificazione")}
+        {sub_hero_metric("Correlazione tra Motori", f"{_dual['correlation']:.2f}", "0 = si muovono in modo indipendente, 1 = insieme")}
     </div>
     """)
     st.caption(
-        f"Metriche calcolate al lordo delle imposte · Periodo di verifica recente: {_dual.get('test_period', '')} · "
+        f"Metriche in euro, al lordo delle imposte · Periodo di verifica recente: {_dual.get('test_period', '')} · "
         f"Storico completo: {_dual.get('storico_period', '')}."
     )
 
@@ -347,7 +347,7 @@ with tab_perf:
     if not df_comb.empty:
         st_html(section_title("Curva Equity Combinata vs Benchmark", top="8px", bottom="8px"))
         _comb_start, _comb_end = df_comb.index.min(), df_comb.index.max()
-        st.caption(f"Crescita di 100 € investiti nel portafoglio ({_target_apex*100:.0f}% Apex / {(1-_target_apex)*100:.0f}% Convex) a confronto con l'indice S&P 500 ({_comb_start.year}–{_comb_end.year}).")
+        st.caption(f"Crescita di 100 € investiti nel portafoglio ({_target_apex*100:.0f}% Apex / {(1-_target_apex)*100:.0f}% Convex) a confronto con l'indice S&P 500 in euro ({_comb_start.year}–{_comb_end.year}).")
 
 
         selected_range = st.segmented_control(
@@ -464,6 +464,11 @@ with tab_perf:
 # ==============================================================================
 with tab_guide:
     st_html(section_title("La Routine Mensile in 3 Semplici Passi", top="0"))
+    _flow_text = (
+        f"Se Apex scende sotto il {(_target_apex-0.05)*100:.0f}% del capitale, il risparmio del mese va su Apex; altrimenti su Convex, senza vendere."
+        if _target_apex > 0.05 else
+        "Tutto il risparmio va su Convex. Oro e Bitcoin si vendono solo oltre 1,75 volte il target, a fine trimestre."
+    )
     r1, r2, r3 = st.columns(3)
     with r1:
         st_html(f"""
@@ -478,7 +483,7 @@ with tab_guide:
         <div class="glass-card" style="text-align:center; height: 140px;">
             <div style="font-family:{FRAUNCES}; font-size:24px; color:{ACCENT}; font-weight:700;">2</div>
             <div style="font-size:13.5px; font-weight:700; color:{BADGE_TEXT}; margin:6px 0;">Inizio Mese: Convex Stack</div>
-            <div style="font-size:12px; color:{MUTED}; line-height:1.4;">Inserisci il risparmio mensile (PAC) e acquistalo sullo strumento rimasto più indietro rispetto al target, per riequilibrare senza vendere.</div>
+            <div style="font-size:12px; color:{MUTED}; line-height:1.4;">Investi il risparmio mensile (PAC) sullo strumento più indietro rispetto al target: riequilibri senza vendere.</div>
         </div>
         """)
     with r3:
@@ -486,7 +491,7 @@ with tab_guide:
         <div class="glass-card" style="text-align:center; height: 140px;">
             <div style="font-family:{FRAUNCES}; font-size:24px; color:#8B7FC7; font-weight:700;">3</div>
             <div style="font-size:13.5px; font-weight:700; color:{BADGE_TEXT}; margin:6px 0;">Ribilanciamento Intelligente</div>
-            <div style="font-size:12px; color:{MUTED}; line-height:1.4;">Se Apex scende sotto il {(_target_apex-0.05)*100:.0f}% del capitale, il risparmio del mese viene indirizzato verso Apex; altrimenti confluisce su Convex, mantenendo l'equilibrio ideale a costo fiscale zero.</div>
+            <div style="font-size:12px; color:{MUTED}; line-height:1.4;">{_flow_text}</div>
         </div>
         """)
 
@@ -497,8 +502,8 @@ with tab_guide:
         <div class="glass-card" style="height: 195px;">
             <div style="font-family:{MONO}; font-size:14px; font-weight:700; color:{POS}; display:flex; align-items:center; gap:6px;">Apex Engine (Motore Attivo)</div>
             <div style="font-size:12px; color:{MUTED}; line-height:1.5; margin-top:8px;">
-                Strategia dinamica ad alto rendimento: seleziona le 15 aziende dell'S&P 500 meno sensibili alle oscillazioni di mercato (basso beta), e cavalca i trend positivi di materie prime, bond e crypto.
-                Quando i mercati azionari entrano in crisi prolungata, chiude le posizioni a rischio e protegge il 100% del capitale in liquidità sicura.
+                Strategia dinamica: seleziona le 15 aziende dell'S&P 500 meno sensibili alle oscillazioni di mercato (basso beta) e segue i trend positivi di oro, obbligazioni e Bitcoin. Compra e vende spesso, quindi paga le tasse ogni anno.
+                Quando i mercati azionari entrano in crisi prolungata, chiude le posizioni a rischio e resta in liquidità.
             </div>
         </div>
         """)
@@ -518,8 +523,10 @@ with tab_guide:
     st_html(f"""
     <div class="glass-card">
         <div style="font-size: 13px; color: {MUTED}; line-height: 1.6;">
-            In Italia, gli ETF tradizionali (come NTSG, AVWS, DBMFE) non consentono di compensare le perdite pregresse. Al contrario, gli strumenti su materie prime e crypto (<strong>Oro fisico PPFB</strong> e <strong>Bitcoin ETP WBTC</strong>) generano <strong>Redditi Diversi</strong>.<br>
-            Questo consente, durante le operazioni di trim di Oro e Bitcoin, di <strong>azzerare l'imposta del 26%</strong> sfruttando il credito fiscale accumulato negli anni precedenti nello zainetto fiscale.
+            <strong>Guadagni.</strong> Quelli degli ETF (NTSG, AVWS, DBMFE) pagano sempre il 26% e non si compensano. Quelli di <strong>oro ETC (PPFB)</strong> e <strong>Bitcoin ETP (WBTC)</strong> pagano il 26%, ma si compensano con le perdite passate.<br>
+            <strong>Perdite.</strong> Anche quelle degli ETF entrano nello zainetto fiscale, per quattro anni, e riducono la tassa su oro, Bitcoin ETP e azioni.<br>
+            <strong>Bitcoin diretto.</strong> Dal 2026 paga il 33% e le sue perdite non si compensano con gli altri titoli: per questo si usa l'ETP.<br>
+            <strong>Bollo.</strong> 0,2% l'anno sul valore del portafoglio, già compreso nei rendimenti netti.
         </div>
     </div>
     """)

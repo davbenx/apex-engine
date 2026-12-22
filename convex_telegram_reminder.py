@@ -30,6 +30,8 @@ import datetime
 
 
 def build_message() -> str:
+    # Pesi scritti qui perche' il workflow non installa pandas (richiesto da convex_engine):
+    # test_reminder_matches_engine_weights verifica che coincidano.
     oggi = datetime.date.today().strftime("%d/%m/%Y")
     return (
         f"*CONVEX STACK* · {oggi}\n\n"
@@ -42,7 +44,7 @@ def build_message() -> str:
         "• WBTC (Bitcoin ETP - Compensa Minusvalenze): 7.5%\n\n"
         "*REGOLE OPERATIVE:*\n"
         "1. Versa la liquidità sull'asset con maggior deficit (Water-Filling a costo fiscale zero).\n"
-        "2. Esegui il trim parziale solo se WBTC o PPFB superano il 13.13% (+75% sopra target) a fine trimestre.\n"
+        "2. Vendi l'eccesso solo se a fine trimestre PPFB o WBTC superano il 13.12% (1,75 volte il target).\n"
         "3. Apri la dashboard per calcolare esattamente quote e residuo cassa."
     )
 

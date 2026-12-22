@@ -26,11 +26,13 @@ should_decide/deciding_new/executing_pending, stato che qui non alteriamo).
 
 from __future__ import annotations
 
+import datetime
+
 from backend import (
     compute_v2_macro_signal, select_low_beta_basket, V2_CLASS_TICKER, V2_EQUITY_TOP_N,
     fetch_bulk_parallel, get_sp500_tickers, fetch_sector_map,
     DISPLAY_TICKERS, MAX_WORKERS_CRYPTO, MAX_WORKERS_DEFAULT,
-    APEX_DATA_FILE, PORTFOLIO_FILE, load_json_safe,
+    APEX_DATA_FILE, PORTFOLIO_FILE, load_json_safe, completed_weeks,
 )
 
 
@@ -62,7 +64,9 @@ def main():
             print(f"  {t}: dati non disponibili")
 
     print("\n[2/3] compute_v2_macro_signal (stessa funzione di produzione, default Kelly 208sett/frac0.25, vol-target 22%)...")
-    alloc, new_hysteresis, debug = compute_v2_macro_signal(b_data, prev_hysteresis_state=prev_hysteresis)
+    now = datetime.datetime.now()
+    signal_data = {t: completed_weeks(b_data.get(t), now) for t in V2_CLASS_TICKER.values()}
+    alloc, new_hysteresis, debug = compute_v2_macro_signal(signal_data, prev_hysteresis_state=prev_hysteresis)
     print(f"  Allocazione risultante: {alloc}")
     for cls, info in debug.items():
         if cls.startswith("_"):
@@ -74,8 +78,8 @@ def main():
         eq_ticks = list(set(get_sp500_tickers() + held_eq))
         eq_data = fetch_bulk_parallel(eq_ticks, max_workers=MAX_WORKERS_DEFAULT)
         sector_of = fetch_sector_map(list(eq_data.keys()), max_workers=MAX_WORKERS_DEFAULT)
-        spy_df = b_data.get("SPY")
-        basket = select_low_beta_basket(eq_data, spy_df, top_n=V2_EQUITY_TOP_N, prev_tickers=set(held_eq), sector_of=sector_of)
+        eq_data = {t: completed_weeks(df, now) for t, df in eq_data.items()}
+        basket = select_low_beta_basket(eq_data, signal_data["SPY"], top_n=V2_EQUITY_TOP_N, prev_tickers=set(held_eq), sector_of=sector_of)
         print(f"\n  Basket low-beta risultante OGGI ({len(basket)} titoli):")
         for row in basket:
             print(f"    {row['Ticker']:<8} beta vs SPY: {row['Beta (vs SPY)']:>7.3f}   prezzo: ${row['Prezzo ($)']:.2f}")
