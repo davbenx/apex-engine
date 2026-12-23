@@ -2912,5 +2912,10 @@
     "pending_orders": [],
     "pending_orders_date": "2026-11-28",
     "last_action_log": [],
-    "last_action_date": "2026-11-28"
+    "last_action_date": "2026-11-28",
+    "cash_mark": {
+        "cash_etf": 151.16000366210938,
+        "eur_usd": 1.0694043636322021
+    },
+    "last_mark_date": "2026-12-22"
 }
