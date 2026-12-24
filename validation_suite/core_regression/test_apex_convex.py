@@ -79,6 +79,30 @@ class TestApexConvexEcosystem(unittest.TestCase):
             f"selezione sta ancora usando il gap assoluto invece che relativo"
         )
 
+    def test_large_deposit_is_split_and_small_one_is_not(self):
+        """BUG reale segnalato dall'utente: una somma grande finiva tutta su un solo strumento."""
+        holdings = {"NTSG": 1000.0, "AVWS": 1000.0, "DBMFE": 180.0, "PPFB": 45.0, "WBTC": 780.0}
+        prices = {"NTSG": 30.0, "AVWS": 25.0, "DBMFE": 136.0, "PPFB": 66.0, "WBTC": 10.8}
+        big = convex_engine.evaluate_convex_stack(holdings, prices, monthly_pac_eur=50000.0)
+        weights = {o.asset: o.weight_after for o in big.pac_action.orders}
+        self.assertEqual(big.pac_action.recommended_asset, "PPFB")
+        self.assertNotIn("AVWS", weights, "AVWS e' sopra il target: non va comprato")
+        for k, w in weights.items():
+            self.assertLessEqual(w, convex_engine.CONVEX_INSTRUMENTS[k]["target_weight"] + 1e-9, f"{k} supera il target")
+        spent = sum(o.amount_eur for o in big.pac_action.orders)
+        self.assertAlmostEqual(spent + big.pac_action.remaining_cash, 50000.0, places=6)
+        self.assertLess(big.pac_action.remaining_cash, sum(prices.values()))
+        levels = [w / convex_engine.CONVEX_INSTRUMENTS[k]["target_weight"] for k, w in weights.items()]
+        self.assertLess(max(levels) - min(levels), 0.03, "gli acquisti devono portare tutti allo stesso livello")
+        small = convex_engine.evaluate_convex_stack(holdings, prices, monthly_pac_eur=600.0)
+        self.assertEqual([o.asset for o in small.pac_action.orders], ["PPFB"])
+
+    def test_no_tiny_orders(self):
+        """Portafoglio gia' al target: una rata normale resta un solo ordine, non cinque briciole."""
+        targets = {k: v["target_weight"] for k, v in convex_engine.CONVEX_INSTRUMENTS.items()}
+        rep = convex_engine.evaluate_convex_stack({k: t * 1000 for k, t in targets.items()}, {k: 100.0 for k in targets}, monthly_pac_eur=600.0)
+        self.assertEqual(len(rep.pac_action.orders), 1)
+
     def test_trim_thresholds_and_tax_classification(self):
         """Verifica che lo sforamento delle soglie attivi l'alert con nota fiscale appropriata."""
         # Creiamo un portafoglio con Bitcoin che sale al 20% (> 15% soglia)

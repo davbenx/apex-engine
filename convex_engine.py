@@ -27,6 +27,7 @@ import pandas as pd
 # combinazione provata ha un rapporto rendimento/rischio migliore in modo significativo.
 # Unica fonte per pesi e soglie: dashboard, promemoria e backtest leggono da qui.
 TRIM_MULTIPLE = 1.75  # oro e Bitcoin: si vende l'eccesso solo oltre 1,75 volte il target, a fine trimestre
+MIN_ORDER_EUR = 500.0  # sotto questa cifra non si apre un secondo ordine: commissioni e fatica inutili
 
 CONVEX_INSTRUMENTS = {
     "NTSG": {
@@ -137,14 +138,25 @@ class ConvexAssetStatus:
 
 
 @dataclass
+class PACOrder:
+    asset: str
+    name: str
+    price: float
+    shares: int
+    amount_eur: float
+    weight_after: float
+
+
+@dataclass
 class PACAction:
-    recommended_asset: str
+    recommended_asset: str          # lo strumento piu' lontano dal target, in proporzione
     asset_name: str
     deposit_amount_eur: float
     estimated_price: float
     estimated_shares: int
     remaining_cash: float
     reason: str
+    orders: List[PACOrder] = field(default_factory=list)  # tutti gli acquisti, dal piu' urgente
 
 
 @dataclass
@@ -155,6 +167,25 @@ class ConvexPortfolioReport:
     trim_alerts: List[Dict[str, Any]]
     macro_exposure: Dict[str, float]
     ter_weighted: float
+
+
+def split_deposit(values: Dict[str, float], targets: Dict[str, float], deposit: float) -> Dict[str, float]:
+    """Divide un versamento riempiendo prima lo strumento piu' lontano dal target (in proporzione),
+    poi il successivo, fino a esaurirlo: nessuno supera gli altri. Una rata piccola va quindi tutta
+    su uno strumento, una somma grande si divide. Gli ordini sotto MIN_ORDER_EUR vengono accorpati."""
+    chosen = sorted((k for k in targets if targets[k] > 0), key=lambda k: values[k] / targets[k])
+    while chosen:
+        # Livello comune valore/target raggiunto comprando solo i primi n strumenti
+        for n in range(1, len(chosen) + 1):
+            level = (deposit + sum(values[k] for k in chosen[:n])) / sum(targets[k] for k in chosen[:n])
+            if n == len(chosen) or level <= values[chosen[n]] / targets[chosen[n]]:
+                break
+        amounts = {k: level * targets[k] - values[k] for k in chosen[:n]}
+        small = [k for k in chosen[1:n] if amounts[k] < MIN_ORDER_EUR]
+        if not small:
+            return amounts
+        chosen.remove(min(small, key=amounts.get))
+    return {}
 
 
 def evaluate_convex_stack(
@@ -191,7 +222,6 @@ def evaluate_convex_stack(
 
     asset_status = {}
     trim_alerts = []
-    deficits = {}
 
     for k, info in instruments.items():
         # max(0.0, ...) come difesa: quote/prezzi negativi (input malformato o
@@ -203,20 +233,7 @@ def evaluate_convex_stack(
         w_cur = val / denom
         w_tgt = info["target_weight"]
         diff = w_tgt - w_cur  # Positivo = sottopesato (deficit), usato per display/trim (weight_diff sotto)
-        # BUG corretto: la selezione PAC usava questo scostamento ASSOLUTO in punti
-        # percentuali (segnalato dall'utente: con NTSG al 31.7% di un target 45% e
-        # PPFB allo 0.45% di un target 7.5%, veniva consigliato NTSG perche' il suo
-        # gap assoluto, 13.3pp, supera quello di PPFB, 7.05pp — pur essendo PPFB
-        # investito solo al 6% del proprio target contro il 70% di NTSG, quindi
-        # MOLTO piu' trascurato in proporzione). Con 5 strumenti a target molto
-        # diversi (45/15/25/7.5/7.5%), un gap assoluto favorisce quasi sempre NTSG/
-        # DBMFE semplicemente perche' hanno un target piu' grande e quindi un tetto
-        # di gap possibile piu' alto — PPFB/WBTC (7.5% ciascuno) non possono quasi
-        # mai "vincere" anche quando sono quasi completamente vuoti. Il commento
-        # originale sotto diceva gia' "deficit RELATIVO": la formula ora lo e'
-        # davvero — scostamento come FRAZIONE del proprio target, non punti assoluti.
-        deficits[k] = (diff / w_tgt) if w_tgt > 0 else diff
-
+        # (la scelta degli acquisti usa invece lo scostamento in PROPORZIONE al target: v. split_deposit)
         is_under = w_cur < info["tolerance_min"]
         is_over = w_cur > info["tolerance_max"]
         req_trim = False
@@ -274,28 +291,36 @@ def evaluate_convex_stack(
     # --------------------------------------------------------------------------
     # ALGORITMO PAC WATER-FILLING: Zero calcoli manuali per l'investitore
     # --------------------------------------------------------------------------
-    # Individua l'asset con il maggior deficit relativo (il più sottopesato)
+    # BUG corretto (24/12/2026, segnalato dall'utente): l'intero versamento andava su un solo
+    # strumento qualunque fosse la cifra: una somma grande finiva tutta sull'oro.
     pac_action = None
     if monthly_pac_eur > 0:
-        target_asset = max(deficits.items(), key=lambda x: x[1])[0]
-        t_info = instruments[target_asset]
-        px_target = market_prices.get(target_asset, 1.0)
-        est_shares = int(monthly_pac_eur // px_target) if px_target > 0 else 0
-        rem_cash = monthly_pac_eur - (est_shares * px_target) if px_target > 0 else 0.0
-
-        pac_action = PACAction(
-            recommended_asset=target_asset,
-            asset_name=t_info["name"],
-            deposit_amount_eur=monthly_pac_eur,
-            estimated_price=px_target,
-            estimated_shares=est_shares,
-            remaining_cash=rem_cash,
-            reason=(
-                f"Asset più sottopesato nel portafoglio (peso attuale {asset_status[target_asset].current_weight*100:.1f}% "
-                f"vs target {t_info['target_weight']*100:.1f}%). "
-                f"Il versamento su questo strumento riequilibra il portafoglio a costo fiscale zero."
+        amounts = split_deposit(values, {k: i["target_weight"] for k, i in instruments.items()}, monthly_pac_eur)
+        orders = []
+        for k, amount in amounts.items():
+            px = max(0.0, float(market_prices.get(k, 1.0)))
+            n_shares = int(amount // px) if px > 0 else 0
+            orders.append(PACOrder(k, instruments[k]["name"], px, n_shares, n_shares * px,
+                                   (values[k] + n_shares * px) / (total_val + monthly_pac_eur)))
+        if orders:
+            first = orders[0]
+            reason = (
+                f"{first.asset} è il più lontano dal target (peso attuale {asset_status[first.asset].current_weight*100:.1f}% "
+                f"vs target {instruments[first.asset]['target_weight']*100:.1f}%). "
             )
-        )
+            reason += ("Il versamento è diviso per avvicinare tutti al target, senza vendere nulla."
+                       if len(orders) > 1 else
+                       "Il versamento su questo strumento riequilibra il portafoglio a costo fiscale zero.")
+            pac_action = PACAction(
+                recommended_asset=first.asset,
+                asset_name=first.name,
+                deposit_amount_eur=monthly_pac_eur,
+                estimated_price=first.price,
+                estimated_shares=first.shares,
+                remaining_cash=monthly_pac_eur - sum(o.amount_eur for o in orders),
+                reason=reason,
+                orders=orders,
+            )
 
     # --------------------------------------------------------------------------
     # SCOMPOSIZIONE RAGGI X DELL'ESPOSIZIONE MACRO AGGREGATA

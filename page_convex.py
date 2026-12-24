@@ -288,22 +288,23 @@ with tab_pf:
     # 1. Azione del Mese PAC (Water-Filling)
     pac_act = convex_report.pac_action
     if pac_act and convex_report.total_value > 0:
+        _orders_html = "".join(f"""
+            <div style="margin-bottom: 8px;">
+                <div style="font-size: 14px; color: {BADGE_TEXT}; font-weight: 600;">Acquista: <span style="color:{POS}; font-weight: 800;">{o.asset}</span> — {o.name}</div>
+                <div style="font-size: 13px; color: {MUTED};"><strong>{o.shares} quote</strong> a circa {o.price:.2f} € = {o.amount_eur:,.0f} € · peso dopo {o.weight_after*100:.1f}%</div>
+            </div>""" for o in pac_act.orders)
         st_html(f"""
         <div class="glass-card-accent">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
                 <div style="color: {ACCENT}; font-weight: 700; font-size: 15px;">
-                    AZIONE PAC CONSIGLIATA PER IL 1° DEL MESE
+                    ACQUISTI CONSIGLIATI
                 </div>
                 <div style="font-family:{MONO}; font-size: 18px; font-weight: 700; color:{BADGE_TEXT};">
                     € {pac_act.deposit_amount_eur:,.0f}
                 </div>
             </div>
-            <div style="font-size: 14px; color: {BADGE_TEXT}; font-weight: 600; margin-bottom: 6px;">
-                Acquista: <span style="color:{POS}; font-weight: 800;">{pac_act.recommended_asset}</span> — {pac_act.asset_name}
-            </div>
-            <div style="font-size: 13px; color: {MUTED}; margin-bottom: 8px;">
-                Stima Operativa: <strong>{pac_act.estimated_shares} quote</strong> al prezzo di circa {pac_act.estimated_price:.2f} € (Residuo cassa: {pac_act.remaining_cash:.2f} €).
-            </div>
+            {_orders_html}
+            <div style="font-size: 13px; color: {MUTED}; margin: 8px 0;">Residuo cassa: {pac_act.remaining_cash:.2f} €</div>
             <div style="font-size: 12px; color: {MUTED_2}; line-height: 1.4; border-top: 1px solid {BORDER}; padding-top: 6px;">
                 Motivazione: {pac_act.reason}
             </div>

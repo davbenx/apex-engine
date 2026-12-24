@@ -471,7 +471,7 @@ def compute_unified_portfolio(
         smart_flow_note = (
             f"{equilibrio_note} "
             f"Versa l'intera rata di {monthly_pac:.0f} € su Convex Stack, acquistando "
-            f"{convex_report.pac_action.recommended_asset} ({convex_report.pac_action.estimated_shares} quote)."
+            + ", ".join(f"{o.asset} ({o.shares} quote)" for o in convex_report.pac_action.orders) + "."
         )
     else:
         # monthly_pac > 0 ma pac_action è comunque None (es. tutti gli
