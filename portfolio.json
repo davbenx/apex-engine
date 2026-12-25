@@ -2907,7 +2907,7 @@
         }
     ],
     "v2_migrated": true,
-    "nav_usd": 101439.68074339001,
+    "nav_usd": 101407.10756734834,
     "last_telegram_alert_date": "2026-12-18",
     "pending_orders": [],
     "pending_orders_date": "2026-11-28",
@@ -2915,7 +2915,7 @@
     "last_action_date": "2026-11-28",
     "cash_mark": {
         "cash_etf": 151.25100708007812,
-        "eur_usd": 1.0706638097763062
+        "eur_usd": 1.0703200101852417
     },
     "last_mark_date": "2026-12-24"
 }
