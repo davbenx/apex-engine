@@ -2907,15 +2907,15 @@
         }
     ],
     "v2_migrated": true,
-    "nav_usd": 101407.10756734834,
-    "last_telegram_alert_date": "2026-12-18",
+    "nav_usd": 101136.4926928829,
+    "last_telegram_alert_date": "2026-12-25",
     "pending_orders": [],
-    "pending_orders_date": "2026-11-28",
+    "pending_orders_date": "2026-12-26",
     "last_action_log": [],
-    "last_action_date": "2026-11-28",
+    "last_action_date": "2026-12-26",
     "cash_mark": {
         "cash_etf": 151.25100708007812,
-        "eur_usd": 1.0703200101852417
+        "eur_usd": 1.067463755607605
     },
     "last_mark_date": "2026-12-24"
 }
