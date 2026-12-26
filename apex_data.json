@@ -10,7 +10,7 @@
             "price": 332.44000244140625
         },
         "BTC-USD": {
-            "price": 49937.62109375
+            "price": 49401.9296875
         }
     },
     "allocations": {
@@ -66,8 +66,8 @@
             },
             "Bonds": {
                 "price": 90.7300033569336,
-                "ma40w": 91.11687335968017,
-                "ma20w": 90.31113777160644,
+                "ma40w": 91.11687316894532,
+                "ma20w": 90.31113815307617,
                 "distanza_pct": -0.42,
                 "banda_isteresi_pct": 0.5,
                 "attivo": false,
@@ -101,7 +101,7 @@
         },
         "kelly_migrated": true
     },
-    "timestamp": "26 Dec 2026, 02:39 (UTC)",
+    "timestamp": "26 Dec 2026, 03:26 (UTC)",
     "eur_usd": 1.0675,
     "signal_allocations": {
         "Equities": 0.0,
