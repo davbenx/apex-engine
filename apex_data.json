@@ -10,7 +10,7 @@
             "price": 332.44000244140625
         },
         "BTC-USD": {
-            "price": 49401.9296875
+            "price": 49216.21875
         }
     },
     "allocations": {
@@ -61,17 +61,17 @@
                 "distanza_pct": 0.69,
                 "banda_isteresi_pct": 1.84,
                 "attivo": false,
-                "kelly_f_star": 6.886,
+                "kelly_f_star": 6.875,
                 "vol_12w_ann_pct": 26.49
             },
             "Bonds": {
                 "price": 90.7300033569336,
-                "ma40w": 91.11687316894532,
-                "ma20w": 90.31113815307617,
+                "ma40w": 91.11687297821045,
+                "ma20w": 90.31113624572754,
                 "distanza_pct": -0.42,
                 "banda_isteresi_pct": 0.5,
                 "attivo": false,
-                "kelly_f_star": 3.472,
+                "kelly_f_star": 3.476,
                 "vol_12w_ann_pct": 7.07
             },
             "Gold": {
@@ -81,18 +81,18 @@
                 "distanza_pct": -14.3,
                 "banda_isteresi_pct": 1.99,
                 "attivo": false,
-                "kelly_f_star": 3.681,
+                "kelly_f_star": 3.679,
                 "vol_12w_ann_pct": 28.77
             },
             "Crypto": {
-                "price": 49187.49609375,
-                "ma40w": 69377.24638671875,
-                "ma20w": 69879.0283203125,
-                "distanza_pct": -29.1,
-                "banda_isteresi_pct": 4.25,
+                "price": 49856.12890625,
+                "ma40w": 69393.96220703125,
+                "ma20w": 69912.4599609375,
+                "distanza_pct": -28.15,
+                "banda_isteresi_pct": 4.35,
                 "attivo": false,
-                "kelly_f_star": 0.941,
-                "vol_12w_ann_pct": 61.31
+                "kelly_f_star": 0.953,
+                "vol_12w_ann_pct": 62.69
             },
             "_vol_target": {
                 "vol_portafoglio_stimata_pct": 0.0,
@@ -101,7 +101,7 @@
         },
         "kelly_migrated": true
     },
-    "timestamp": "26 Dec 2026, 03:26 (UTC)",
+    "timestamp": "27 Dec 2026, 01:57 (UTC)",
     "eur_usd": 1.0675,
     "signal_allocations": {
         "Equities": 0.0,
