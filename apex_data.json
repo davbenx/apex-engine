@@ -1,16 +1,16 @@
 {
     "macro": {
         "SPY": {
-            "price": 740.22998046875
+            "price": 738.5800170898438
         },
         "IEF": {
-            "price": 90.7300033569336
+            "price": 90.72000122070312
         },
         "GLD": {
-            "price": 332.44000244140625
+            "price": 329.0199890136719
         },
         "BTC-USD": {
-            "price": 48528.08984375
+            "price": 49153.73828125
         }
     },
     "allocations": {
@@ -39,20 +39,7 @@
         "basket": [],
         "basket_quarter": "2026-10",
         "last_decision_month": "2026-12",
-        "pending_decision": {
-            "allocations": {
-                "Equities": 0.0,
-                "Bonds": 0.0,
-                "Gold": 0.0,
-                "Crypto": 0.0,
-                "Cash": 100.0
-            },
-            "basket": [],
-            "decided_date": "2026-12-26",
-            "decided_month": "2026-12",
-            "orders": [],
-            "action_log": []
-        },
+        "pending_decision": null,
         "signal_debug": {
             "Equities": {
                 "price": 740.22998046875,
@@ -66,8 +53,8 @@
             },
             "Bonds": {
                 "price": 90.7300033569336,
-                "ma40w": 91.11687259674072,
-                "ma20w": 90.31113739013672,
+                "ma40w": 91.11687393188477,
+                "ma20w": 90.31113815307617,
                 "distanza_pct": -0.42,
                 "banda_isteresi_pct": 0.5,
                 "attivo": false,
@@ -101,8 +88,8 @@
         },
         "kelly_migrated": true
     },
-    "timestamp": "28 Dec 2026, 03:28 (UTC)",
-    "eur_usd": 1.0691,
+    "timestamp": "29 Dec 2026, 04:26 (UTC)",
+    "eur_usd": 1.0669,
     "signal_allocations": {
         "Equities": 0.0,
         "Bonds": 0.0,
